@@ -35,6 +35,7 @@ button:disabled{opacity:.5;cursor:default}
 .card .reading .label{font-size:12px;color:#a8a296;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .reading .value{font-size:14px;text-align:right;max-width:62%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card ha-icon{--mdc-icon-size:16px}
+.card .img{flex:1;min-height:0;width:100%;object-fit:cover;border-radius:6px}
 .side{background:var(--card-background-color);border-radius:12px;padding:16px;border:1px solid var(--divider-color)}
 .side h3{margin:0 0 12px}
 .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
@@ -301,13 +302,14 @@ class HeliosPanel extends HTMLElement {
     const cards = page.items.map((i) => {
       const def = S.TYPES[i.type], e = this._hass && i.entity ? this._hass.states[i.entity] : null;
       const title = i.title || (e && e.attributes.friendly_name) || (def ? def.label.split(' ')[0] : i.type);
-      const icon = i.type === 'alerts' ? 'mdi:bell-alert' : i.icon ? (i.icon.startsWith('mdi:') ? i.icon : 'mdi:' + i.icon) : i.type === 'entities' ? 'mdi:format-list-bulleted' : (i.type === 'tile' ? S.DOMAIN_ICON[S.domainOf(i.entity)] : S.LEGACY_DEFAULT_ICON[i.type] ? 'mdi:' + S.LEGACY_DEFAULT_ICON[i.type] : null);
+      const icon = i.type === 'alerts' ? 'mdi:bell-alert' : i.icon ? (i.icon.startsWith('mdi:') ? i.icon : 'mdi:' + i.icon) : i.type === 'entities' ? 'mdi:format-list-bulleted' : i.type === 'image' ? (S.domainOf(i.entity) === 'camera' ? 'mdi:cctv' : 'mdi:image') : (i.type === 'tile' ? S.DOMAIN_ICON[S.domainOf(i.entity)] : S.LEGACY_DEFAULT_ICON[i.type] ? 'mdi:' + S.LEGACY_DEFAULT_ICON[i.type] : null);
       const hs = (this._hass && this._hass.states) || {};
       const readings = i.type === 'entities' ? S.entitiesPreview(i, hs) : null;
       const energy = i.type === 'energy' ? S.energyPreview(i, hs) : i.type === 'climate' ? S.climatePreview(i, hs) : i.type === 'alerts' ? S.alertsPreview(i, hs) : null;
       const plan = i.type === 'predbat' ? S.predbatPreview(i, hs) : null;
-      const value = plan ? plan.value : energy ? energy.value : i.type === 'day_plan' ? 'Wydarzenia i zadania na zegarze' : i.type === 'spotify' ? 'Otwórz' : i.type === 'assistant' ? (e && e.state !== 'idle' ? e.state : 'Rozmawiaj') : i.type === 'clock' ? '12:00' : i.type === 'music' ? '—' : i.type === 'cover_group' ? 'A / B' : e ? `${e.state}${e.attributes.unit_of_measurement ? ' ' + e.attributes.unit_of_measurement : ''}` : (i.entity || '');
-      const body = readings ? `<div class="readings">${readings.rows.map((r) => `<div class="reading"><span class="label" title="${esc(r.title)}">${esc(r.title)}</span><span class="value" title="${esc(r.value)}">${esc(r.value)}</span></div>`).join('')}</div>` : `<div class="v">${esc(value)}</div>${plan && plan.detail ? `<div class="t">${esc(plan.detail)}</div>` : ''}`;
+      const picture = i.type === 'image' && e && e.attributes.entity_picture; // HA's own signed proxy URL, the same picture the clock fetches
+      const value = plan ? plan.value : energy ? energy.value : i.type === 'image' ? 'Brak danych' : i.type === 'day_plan' ? 'Wydarzenia i zadania na zegarze' : i.type === 'spotify' ? 'Otwórz' : i.type === 'assistant' ? (e && e.state !== 'idle' ? e.state : 'Rozmawiaj') : i.type === 'clock' ? '12:00' : i.type === 'music' ? '—' : i.type === 'cover_group' ? 'A / B' : e ? `${e.state}${e.attributes.unit_of_measurement ? ' ' + e.attributes.unit_of_measurement : ''}` : (i.entity || '');
+      const body = picture ? `<img class="img" src="${esc(picture)}" alt="">` : readings ? `<div class="readings">${readings.rows.map((r) => `<div class="reading"><span class="label" title="${esc(r.title)}">${esc(r.title)}</span><span class="value" title="${esc(r.value)}">${esc(r.value)}</span></div>`).join('')}</div>` : `<div class="v">${esc(value)}</div>${plan && plan.detail ? `<div class="t">${esc(plan.detail)}</div>` : ''}`;
       return `<div class="card ${i.id === st.sel ? 'on' : ''} ${bad.has(i.id) ? 'bad' : ''}" data-act="card" data-id="${esc(i.id)}" style="grid-column:${i.column} / span ${i.width};grid-row:${i.row} / span ${i.height}">
         <div class="t">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ''}<span>${esc(readings ? readings.title : energy ? energy.title : title)}</span></div>${body}${i.visible_when ? '<div class="t">warunkowy</div>' : ''}</div>`;
     });
@@ -387,7 +389,7 @@ function fallbackForm(schema, data, hass, commit) {
       if (sel.entity) {
         const list = document.createElement('datalist'); list.id = 'l' + listId++;
         const domain = sel.entity.domain;
-        list.innerHTML = entities.filter((e) => !domain || e.startsWith(domain + '.')).map((e) => `<option value="${e}"></option>`).join('');
+        list.innerHTML = entities.filter((e) => !domain || [].concat(domain).some((d) => e.startsWith(d + '.'))).map((e) => `<option value="${e}"></option>`).join('');
         box.appendChild(list); input.setAttribute('list', list.id);
       }
       if (sel.icon) input.pattern = '^mdi:[a-z0-9-]+$';

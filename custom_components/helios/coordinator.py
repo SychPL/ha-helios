@@ -18,6 +18,14 @@ from .const import COMMAND_TIMEOUT_SECONDS, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
+class HeliosCommandError(HomeAssistantError):
+    """The clock answered a command with something other than ok; `code` is its reason, for callers that turn one into their own message."""
+
+    def __init__(self, message: str, code: str | None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class HeliosCoordinator(DataUpdateCoordinator[dict]):
     """Push-only coordinator: the clock owns exactly one active subscription; commands travel over it."""
 
@@ -122,7 +130,7 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         finally:
             self._pending.pop(request_id, None)
         if result["status"] != "ok":
-            raise HomeAssistantError(f"Helios refused the command: {result['status']} {result.get('code') or ''}".strip())
+            raise HeliosCommandError(f"Helios refused the command: {result['status']} {result.get('code') or ''}".strip(), result.get("code"))
 
     def _fail_pending(self, reason: str) -> None:
         for future in self._pending.values():

@@ -92,6 +92,41 @@ const withItem = (id, patch) => { const m = example(); for (const p of m.pages) 
 const msgs = (m) => S.validate(m).map((e) => e.msg);
 const rejects = (m, msg) => assert.ok(msgs(m).some((x) => x.startsWith(msg)), `expected "${msg}", got ${JSON.stringify(msgs(m))}`);
 
+test('image: an image or camera entity at any size from 1x1 to the whole grid', () => {
+  const doc = (extra, width = 1, height = 1) => ({ pages: [{ id: 'main', items: [item('kurier', 'image', 1, 1, width, height, extra)] }] });
+  assert.deepEqual(msgs(doc({ entity: 'image.camera_front_person' })), []);
+  assert.deepEqual(msgs(doc({ entity: 'camera.front', title: 'Front', refresh: 10, visible_when: { entity: 'binary_sensor.day', state: 'on' } }, S.COLUMNS, S.ROWS)), []);
+  for (const refresh of [5, 3600]) assert.deepEqual(msgs(doc({ entity: 'camera.front', refresh })), []);
+});
+
+test('image: entity is required and only image or camera; no icon or tap', () => {
+  const doc = (extra) => ({ pages: [{ id: 'main', items: [item('kurier', 'image', 1, 1, 2, 2, extra)] }] });
+  for (const entity of [undefined, '', 'sensor.front', 'image.', 'imagex.front', 'camera'])
+    assert.deepEqual(msgs(doc(entity === undefined ? {} : { entity })), ['Element kurier wymaga encji z domeny image albo camera'], entity);
+  for (const extra of [{ icon: 'mdi:cctv' }, { tap_action: { action: 'details' } }, { attribute: 'access_token' }])
+    rejects(doc({ entity: 'image.front', ...extra }), `Pole niedozwolone dla typu image: ${Object.keys(extra)[0]}`);
+});
+
+test('image: refresh is a whole number of seconds 5-3600, and only for a camera', () => {
+  const doc = (entity, refresh) => ({ pages: [{ id: 'main', items: [item('kurier', 'image', 1, 1, 1, 1, { entity, refresh })] }] });
+  for (const refresh of [4, 3601, 10.5, '10', null, true]) assert.deepEqual(msgs(doc('camera.front', refresh)), ['Pole refresh musi być liczbą od 5 do 3600'], String(refresh));
+  assert.deepEqual(msgs(doc('image.front', 10)), ['refresh tylko dla encji camera'], 'an image entity refetches on its own new state');
+  rejects({ pages: [{ id: 'main', items: [tile('t', 'camera.front', 1, 1, { refresh: 10 })] }] }, 'Pole niedozwolone dla typu tile: refresh');
+});
+
+test('image: needs Helios 0.22, starts at 2x2 and keeps its fields through the editor', () => {
+  const fresh = S.emptyItem('image', { column: 1, row: 1 }, [], 'camera.front');
+  assert.deepEqual(fresh, { id: 'obraz', type: 'image', column: 1, row: 1, width: 2, height: 2, entity: 'camera.front' });
+  assert.equal(S.requiredAppVersion({ pages: [{ id: 'main', items: [fresh] }] }), '0.22.0');
+  const wire = { ...fresh, title: 'Front', refresh: 30 };
+  assert.deepEqual(S.fromForm('image', S.toForm(wire)), wire);
+  assert.deepEqual(S.fromForm('image', { ...S.toForm(wire), refresh: undefined }), { ...fresh, title: 'Front' }, 'a cleared refresh means the clock default');
+  const schema = S.schemaFor('image', wire, null);
+  assert.deepEqual(schema.find((s) => s.name === 'entity').selector, { entity: { domain: ['image', 'camera'] } });
+  assert.deepEqual(schema.find((s) => s.name === 'refresh').selector.number, { min: 5, max: 3600, mode: 'box', unit_of_measurement: 's' });
+  assert.equal(schema.some((s) => s.name === 'icon'), false);
+});
+
 test('entities: displays three ordered readings from any HA entity domain', () => {
   const m = { pages: [{ id: 'main', items: [item('odczyty', 'entities', 1, 1, 1, 1, {
     entries: [{ entity: 'sensor.temperature', title: 'Temperatura' }, { entity: 'input_number.target' }, { entity: 'binary_sensor.window' }],

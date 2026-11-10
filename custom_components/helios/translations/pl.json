@@ -123,5 +123,45 @@
       "title": "{name} bez muzyki",
       "description": "Music Assistant działa, ale zegar **{name}** nie dostał tokenu Music Assistant, więc nie odtwarza muzyki i nie pojawia się jako odtwarzacz. Dodatek Music Assistant nie pozwala integracji go utworzyć.\n\nW Music Assistant utwórz token długoterminowy i wklej go w opcjach tego zegara (Ustawienia > Urządzenia i usługi > Helios > Konfiguruj) w polu tokenu Music Assistant. Zegary parowane później przejmą wklejony token same."
     }
+  },
+  "services": {
+    "show_banner": {
+      "name": "Pokaż baner",
+      "description": "Wysuwa baner nad dashboardem jednego zegara Helios (Helios 0.22 lub nowszy), opcjonalnie ze zdjęciem z encji image albo camera. Zamyka go stuknięcie albo upływ czasu.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Zegar",
+          "description": "Zegar Helios, na którym pokazać baner. Kilka zegarów to kilka wywołań akcji."
+        },
+        "title": {
+          "name": "Tytuł",
+          "description": "Od 1 do 40 znaków."
+        },
+        "message": {
+          "name": "Tekst",
+          "description": "Tekst pod tytułem, do 120 znaków."
+        },
+        "image_entity": {
+          "name": "Zdjęcie",
+          "description": "Encja image albo camera; zegar pobiera jej bieżący obraz raz, przy przyjęciu banera."
+        },
+        "duration": {
+          "name": "Czas wyświetlania",
+          "description": "Ile sekund baner zostaje na ekranie, licząc od przyjęcia."
+        },
+        "blink": {
+          "name": "Mignięcie lampki",
+          "description": "Lampka docka miga, póki trwa baner."
+        },
+        "sound": {
+          "name": "Dźwięk",
+          "description": "Jeden krótki sygnał przy przyjęciu banera."
+        },
+        "wake_screen": {
+          "name": "Budź ekran",
+          "description": "Zdejmuje wygaszacz i nocny zegar. Wyłączone: baner, który przyjdzie przy wygaszonym ekranie, pokaże się, gdy ktoś go obudzi, o ile jego czas jeszcze nie minął."
+        }
+      }
+    }
   }
 }

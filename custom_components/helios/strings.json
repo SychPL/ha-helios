@@ -123,5 +123,45 @@
       "title": "{name} has no music",
       "description": "Music Assistant is running, but the clock **{name}** could not get a Music Assistant token, so it cannot play music or appear as a player. A Music Assistant add-on does not let the integration create one.\n\nIn Music Assistant create a long-lived token, then paste it into this clock's options (Settings > Devices & services > Helios > Configure) in the Music Assistant token field. Clocks paired later reuse a pasted token automatically."
     }
+  },
+  "services": {
+    "show_banner": {
+      "name": "Show banner",
+      "description": "Slides a banner over the dashboard of one Helios clock (Helios 0.22 or newer), optionally with a photo from an image or camera entity. A tap or the end of its time closes it.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Clock",
+          "description": "The Helios clock to show the banner on. For several clocks, call the action once per clock."
+        },
+        "title": {
+          "name": "Title",
+          "description": "1-40 characters."
+        },
+        "message": {
+          "name": "Message",
+          "description": "Text under the title, up to 120 characters."
+        },
+        "image_entity": {
+          "name": "Photo",
+          "description": "An image or camera entity; the clock fetches its current picture once, when the banner arrives."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Seconds the banner stays on screen, counted from its arrival."
+        },
+        "blink": {
+          "name": "Blink the lamp",
+          "description": "The dock lamp blinks while the banner lasts."
+        },
+        "sound": {
+          "name": "Sound",
+          "description": "One short beep when the banner arrives."
+        },
+        "wake_screen": {
+          "name": "Wake the screen",
+          "description": "Lifts the screensaver and the night clock. Off: a banner that arrives during the screensaver shows up when someone wakes the screen, if its time has not run out."
+        }
+      }
+    }
   }
 }

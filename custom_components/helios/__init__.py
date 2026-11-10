@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import shutil
 
+import voluptuous as vol
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
@@ -15,11 +18,24 @@ from homeassistant.helpers.typing import ConfigType
 from . import appearance as ap
 from . import identity, panel, websocket
 from .const import DOMAIN, new_domain_data
-from .coordinator import HeliosCoordinator
+from .coordinator import HeliosCommandError, HeliosCoordinator
 from .http import async_register_views
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LIGHT, Platform.NUMBER, Platform.MEDIA_PLAYER]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+# SPEC 0.22 pkt 1: the same ranges the clock checks, so a bad field fails here and nothing reaches the clock; blank text is stripped to nothing
+BANNER_SCHEMA = vol.Schema(
+    {
+        vol.Required("config_entry_id"): cv.string,
+        vol.Required("title"): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=40)),
+        vol.Optional("message"): vol.All(cv.string, vol.Strip, vol.Length(max=120)),
+        vol.Optional("image_entity"): cv.entity_domain(["image", "camera"]),  # the clock builds the proxy URL from it: never anything else
+        vol.Optional("duration", default=60): vol.All(vol.Coerce(int), vol.Range(min=5, max=3600)),
+        vol.Optional("blink", default=False): cv.boolean,
+        vol.Optional("sound", default=False): cv.boolean,
+        vol.Optional("wake_screen", default=True): cv.boolean,
+    }
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -28,6 +44,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         websocket.async_register(hass)
         data["ws_registered"] = True
     async_register_views(hass)
+
+    async def show_banner(call: ServiceCall) -> None:
+        """One call, one clock (SPEC 0.22 pkt 1-2): the clock's answer is the action's result, offline is an error and nothing is queued."""
+        coordinator: HeliosCoordinator | None = hass.data[DOMAIN]["entries"].get(call.data["config_entry_id"])
+        if coordinator is None:
+            raise ServiceValidationError(f"{call.data['config_entry_id']} is not a loaded Helios clock")
+        args = {"title": call.data["title"]}
+        args |= {key: call.data[key] for key in ("message", "image_entity") if call.data.get(key)}  # optional: absent rather than empty
+        args |= {key: call.data[key] for key in ("duration", "blink", "sound", "wake_screen")}
+        try:
+            await coordinator.async_command("banner.show", args)
+        except HeliosCommandError as err:
+            if err.code == "unknown_command":  # a clock older than 0.22 does not know the command at all
+                raise HomeAssistantError("This clock needs Helios 0.22 or newer to show a banner") from err
+            raise
+
+    hass.services.async_register(DOMAIN, "show_banner", show_banner, schema=BANNER_SCHEMA)
     return True
 
 

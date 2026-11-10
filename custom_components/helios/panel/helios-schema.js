@@ -7,7 +7,7 @@ export const COLUMNS = 4, ROWS = 3, MAX_ITEMS = 12, MAX_PAGES = 8, MAX_BYTES = 6
 export const ID_RE = /^[a-z0-9_-]{1,40}$/, ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/, ATTRIBUTE_RE = /^[a-z0-9_]{1,64}$/, MDI_RE = /^mdi:[a-z0-9-]{1,40}$/;
 export const LEGACY_ICONS = ['information', 'weather-rainy', 'lightbulb', 'window-shutter', 'garage-open', 'music'];
 
-// type -> {label, fields (beyond id/type/geometry/title/visible_when), entityDomain ('' any, null none), legacy}
+// type -> {label, fields (beyond id/type/geometry/title/visible_when), entityDomain ('' any, null none, or a list of domains), legacy}
 export const TYPES = {
   clock: { label: 'Zegar', fields: [], entityDomain: null },
   weather: { label: 'Pogoda', fields: ['entity', 'temperature_entity', 'forecast_entity', 'forecast_when'], entityDomain: 'weather' },
@@ -18,6 +18,7 @@ export const TYPES = {
   assistant: { label: 'Asystent', fields: ['entity', 'icon'], entityDomain: 'sensor' },
   predbat: { label: 'Predbat', fields: ['entity', 'icon'], entityDomain: 'predbat' },
   day_plan: { label: 'Plan dnia', fields: ['calendar_entity', 'todo_entity', 'icon'], entityDomain: null },
+  image: { label: 'Obraz (image, camera)', fields: ['entity', 'refresh'], entityDomain: ['image', 'camera'] },
   cover_group: { label: 'Dwie rolety', fields: ['covers', 'icon'], entityDomain: null },
   climate: { label: 'Termostat', fields: ['entity', 'icon'], entityDomain: 'climate' },
   energy: { label: 'Energia (PV, dom, bateria)', fields: ['entity', 'load_entity', 'battery_entity', 'icon'], entityDomain: 'sensor' },
@@ -28,7 +29,7 @@ export const TYPES = {
   garage: { label: 'Brama (wersja 2-5)', fields: ['entity', 'icon', 'tap_action', 'confirmation'], entityDomain: 'cover', legacy: true, action: 'close' },
 };
 // First clock release that can parse each card. Schema 6 itself starts at 0.12.0.
-const CARD_MIN_APP = { energy: '0.14.0', climate: '0.16.0', alerts: '0.17.0', entities: '0.19.0', spotify: '0.20.0', assistant: '0.20.0', predbat: '0.20.0', day_plan: '0.21.0' };
+const CARD_MIN_APP = { energy: '0.14.0', climate: '0.16.0', alerts: '0.17.0', entities: '0.19.0', spotify: '0.20.0', assistant: '0.20.0', predbat: '0.20.0', day_plan: '0.21.0', image: '0.22.0' };
 function versionParts(version) {
   const match = typeof version === 'string' && /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
   return match ? match.slice(1).map(Number) : null;
@@ -124,6 +125,7 @@ export function emptyItem(type, cell, taken, entity) {
   if (type === 'assistant') item.icon = 'mdi:microphone';
   if (type === 'predbat') item.icon = 'mdi:battery-sync';
   if (type === 'day_plan') { item.width = 2; item.height = 2; item.icon = 'mdi:calendar-check'; }
+  if (type === 'image') { item.width = 2; item.height = 2; } // a photo needs the room; _addAt falls back to 1x1 where 2x2 does not fit
   if (type === 'weather' || type === 'alerts') { item.width = 2; }
   if (type === 'alerts') item.sources = [];
   if (type === 'entities') item.entries = [{ entity: entity || '' }];
@@ -185,9 +187,9 @@ export function validate(model) {
         if (i.column + i.width - 1 > COLUMNS || i.row + i.height - 1 > ROWS) e(`Element ${i.id} wychodzi poza siatkę`);
         else for (let r = i.row; r < i.row + i.height; r++) for (let c = i.column; c < i.column + i.width; c++) { const key = `${c},${r}`; if (used.has(key)) { e(`Element ${i.id} nakłada się na inny element`); r = ROWS + 1; break; } used.add(key); }
       }
-      const domainLabel = def.entityDomain === '' ? i.type : def.entityDomain;
+      const domains = [].concat(def.entityDomain), domainLabel = def.entityDomain === '' ? i.type : domains.join(' albo ');
       if (def.entityDomain !== null) {
-        if (typeof i.entity !== 'string' || !ENTITY_RE.test(i.entity) || (def.entityDomain && !i.entity.startsWith(def.entityDomain + '.'))) e(`Element ${i.id} wymaga encji z domeny ${domainLabel}`);
+        if (typeof i.entity !== 'string' || !ENTITY_RE.test(i.entity) || (def.entityDomain && !domains.includes(domainOf(i.entity)))) e(`Element ${i.id} wymaga encji z domeny ${domainLabel}`);
       } else if (i.entity != null) e(`Pole niedozwolone dla typu ${i.type}: entity`);
       for (const k of Object.keys(i)) if (!['id', 'type', 'column', 'row', 'width', 'height', 'title', 'visible_when', ...def.fields].includes(k)) e(`Pole niedozwolone dla typu ${i.type}: ${k}`);
       if (i.temperature_entity != null && !/^sensor\.[a-z0-9_]+$/.test(i.temperature_entity)) e('temperature_entity wymaga encji sensor');
@@ -199,6 +201,10 @@ export function validate(model) {
         const load = field(i, 'load_entity', 128, true, e), battery = field(i, 'battery_entity', 128, false, e);
         if (load != null && !/^sensor\.[a-z0-9_]+$/.test(load)) e('load_entity wymaga encji sensor');
         if (battery != null && !/^sensor\.[a-z0-9_]+$/.test(battery)) e('battery_entity wymaga encji sensor');
+      }
+      if ('refresh' in i && i.type === 'image') { // SPEC 0.22 pkt 4: only a camera is polled; an image entity refetches on its own new state
+        if (!Number.isInteger(i.refresh) || i.refresh < 5 || i.refresh > 3600) e('Pole refresh musi być liczbą od 5 do 3600');
+        else if (domainOf(i.entity) !== 'camera') e('refresh tylko dla encji camera');
       }
       if (i.type === 'day_plan') {
         const calendar = field(i, 'calendar_entity', 128, true, e), todo = field(i, 'todo_entity', 128, false, e);
@@ -429,6 +435,7 @@ export function fromForm(type, data) {
   else if (def.action && data.tap_action_set) item.tap_action = { action: def.action };
   if (def.fields.includes('confirmation') && typeof data.confirm_enabled === 'boolean') { item.confirmation = { enabled: data.confirm_enabled }; if (text('confirm_text')) item.confirmation.text = text('confirm_text'); }
   if (type === 'entities' && data.entries !== undefined) item.entries = clone(data.entries);
+  if (def.fields.includes('refresh') && data.refresh != null && data.refresh !== '') item.refresh = data.refresh; // kept even on an image entity, so validation names it
   if (type === 'alerts') {
     item.sources = Array.isArray(data.sources) ? data.sources.map(sourceFromForm) : data.sources == null ? [] : data.sources;
     // anything typed that is not an empty object stays in the item, so validation names it instead of it vanishing on save
@@ -455,6 +462,7 @@ export function schemaFor(type, item, legacyVersion) {
     s.push({ name: 'todo_entity', selector: { entity: { domain: 'todo' } } });
   }
   if (def.fields.includes('load_entity')) { s.push({ name: 'load_entity', required: true, selector: { entity: { domain: 'sensor' } } }); s.push({ name: 'battery_entity', selector: { entity: { domain: 'sensor' } } }); }
+  if (def.fields.includes('refresh')) s.push({ name: 'refresh', selector: { number: { min: 5, max: 3600, mode: 'box', unit_of_measurement: 's' } } });
   if (def.fields.includes('temperature_entity')) s.push({ name: 'temperature_entity', selector: { entity: { domain: 'sensor' } } });
   if (def.fields.includes('forecast_entity')) {
     s.push({ name: 'forecast_entity', selector: { entity: { domain: 'sensor' } } });
@@ -496,7 +504,7 @@ export function schemaFor(type, item, legacyVersion) {
   s.push({ name: 'visible_state', selector: { text: {} } });
   return s;
 }
-export const LABELS = { sources: 'Ostrzeżenia', empty_card: `Karta w tym miejscu, gdy brak uwag (YAML bez id i pozycji; typy: ${EMPTY_TYPES.join(', ')}; puste = "Brak uwag")`, load_entity: 'Zużycie domu (sensor)', battery_entity: 'Bateria w % (opcjonalnie)', calendar_entity: 'Kalendarz', todo_entity: 'Lista zadań (opcjonalnie)', id: 'Identyfikator', title: 'Tytuł', column: 'Kolumna', row: 'Wiersz', width: 'Szerokość', height: 'Wysokość', entity: 'Encja', temperature_entity: 'Czujnik temperatury', forecast_entity: 'Prognoza na jutro (sensor)', forecast_when_entity: 'Tryb prognozy: encja', forecast_when_state: 'Tryb prognozy: stan', attribute: 'Atrybut zamiast stanu', off_entity: 'Światła do zgaszenia (light)', icon: 'Ikona', action: 'Dotknięcie', confirm_enabled: 'Pytaj przed wykonaniem', confirm_text: 'Treść pytania', cover1_entity: 'Roleta A: encja', cover1_title: 'Roleta A: nazwa', cover2_entity: 'Roleta B: encja', cover2_title: 'Roleta B: nazwa', visible_entity: 'Widoczny, gdy encja', visible_state: 'ma stan' };
+export const LABELS = { sources: 'Ostrzeżenia', empty_card: `Karta w tym miejscu, gdy brak uwag (YAML bez id i pozycji; typy: ${EMPTY_TYPES.join(', ')}; puste = "Brak uwag")`, load_entity: 'Zużycie domu (sensor)', battery_entity: 'Bateria w % (opcjonalnie)', calendar_entity: 'Kalendarz', refresh: 'Odświeżanie co (tylko camera, 5-3600 s, puste = 10 s)', todo_entity: 'Lista zadań (opcjonalnie)', id: 'Identyfikator', title: 'Tytuł', column: 'Kolumna', row: 'Wiersz', width: 'Szerokość', height: 'Wysokość', entity: 'Encja', temperature_entity: 'Czujnik temperatury', forecast_entity: 'Prognoza na jutro (sensor)', forecast_when_entity: 'Tryb prognozy: encja', forecast_when_state: 'Tryb prognozy: stan', attribute: 'Atrybut zamiast stanu', off_entity: 'Światła do zgaszenia (light)', icon: 'Ikona', action: 'Dotknięcie', confirm_enabled: 'Pytaj przed wykonaniem', confirm_text: 'Treść pytania', cover1_entity: 'Roleta A: encja', cover1_title: 'Roleta A: nazwa', cover2_entity: 'Roleta B: encja', cover2_title: 'Roleta B: nazwa', visible_entity: 'Widoczny, gdy encja', visible_state: 'ma stan' };
 
 /** Read the active execution detail only; future charge/export plans are separate data. */
 export function predbatPreview(item, states) {

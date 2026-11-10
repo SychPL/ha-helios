@@ -150,7 +150,27 @@ so the clock can follow with its player name and voice context.
 ```
 
 The allowlist is closed: `lamp.turn_on`, `lamp.turn_off`, `lamp.set_brightness`,
-`audio.set_device_volume`.
+`audio.set_device_volume`, `banner.show`.
+
+`banner.show` (Helios 0.22, sent by the `helios.show_banner` action) shows a
+banner over the dashboard:
+
+```json
+{ "type": "command", "request_id": "...", "command": "banner.show",
+  "args": { "title": "Someone at the door", "message": "Front camera",
+            "image_entity": "image.camera_front_person", "duration": 60,
+            "blink": true, "sound": true, "wake_screen": true } }
+```
+
+`title` is 1-40 characters, `message` (optional) up to 120, `image_entity`
+(optional) an `image.*` or `camera.*` entity the clock fetches itself through
+`/api/image_proxy` or `/api/camera_proxy`, `duration` 5-3600 seconds; `blink`,
+`sound` and `wake_screen` are booleans. Home Assistant always sends the last
+four. The banner has its own resource on the clock, outside the hardware
+command queue, so it never answers `busy`; it may answer `not_visible` (the
+Helios panel is not in front, nothing is kept) or `invalid_args`. A clock older
+than 0.22 answers `unknown_command`, which the action reports as "needs Helios
+0.22 or newer". `ok` means the banner was accepted, not that its photo loaded.
 
 **`replaced`** - another device subscribed with the same installation id. The
 clock stops; it does not retry, because it no longer owns the pairing.

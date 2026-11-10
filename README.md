@@ -108,6 +108,32 @@ described in **[docs/PROTOCOL.md](docs/PROTOCOL.md)**.
   plays music from the start. A clock left without music while Music Assistant
   runs shows up in Settings -> Repairs.
 
+## Banner action
+
+`helios.show_banner` shows a banner over the clock's dashboard from an automation
+(Helios 0.22 or newer): a title, optional text, an optional picture from an `image.*`
+or `camera.*` entity, how long it stays (5-3600 s, default 60), and whether it blinks
+the dock lamp, beeps once and wakes the screen. The newest banner replaces the one up;
+a tap closes it. When to show it - quiet hours, which camera - is the automation's call.
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: image.camera_front_person
+    to: null   # state changes only; the access_token attribute changes every 5 minutes
+actions:
+  - action: helios.show_banner
+    data:
+      config_entry_id: <the clock>
+      title: Someone at the door
+      image_entity: image.camera_front_person
+      blink: true
+      sound: true
+```
+
+An offline clock fails the action; a clock older than 0.22 fails it with a message
+saying so. Details: SPEC 0.22 in the Helios repository.
+
 ## Clock appearance
 
 Settings -> Devices and services -> Helios -> the clock -> **Configure**: theme
