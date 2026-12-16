@@ -81,7 +81,7 @@ async def test_clocks_lists_device_names_areas_and_paths(hass, hass_ws_client):
     office, token = await paired(hass, OFFICE, dashboard_path="helios-gabinet")
     devices = dr.async_get(hass)
     area = ar.async_get(hass).async_create("Biuro")
-    devices.async_update_device(devices.async_get_device(identifiers={(DOMAIN, OFFICE)}).id, name_by_user="zegar gabinet", area_id=area.id)
+    devices.async_update_device(devices.async_get_device_by_identifier((DOMAIN, OFFICE), office.entry_id).id, name_by_user="zegar gabinet", area_id=area.id)
     await connect(await hass_ws_client(hass, access_token=token), OFFICE)
     admin = await hass_ws_client(hass)
     await admin.send_json({"id": 1, "type": "helios/clocks"})
