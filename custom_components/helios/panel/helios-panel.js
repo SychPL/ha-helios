@@ -183,7 +183,7 @@ class HeliosPanel extends HTMLElement {
   _page() { return this.state.model.pages[this.state.page]; }
   _allIds() { return this.state.model.pages.flatMap((p) => p.items.map((i) => i.id)); }
   _addAt(cell) {
-    const type = this._addType || 'tile';
+    const type = this._addType || 'tile'; // the last type picked in the side panel, so several cards of one kind go quickly
     const item = S.emptyItem(type, cell, this._allIds());
     if (!S.fits(this._page().items, item)) { item.width = 1; item.height = 1; }
     if (!S.fits(this._page().items, item)) { this.state.notice = t('Element {id} nakłada się na inny element', { id: item.id }); this._render(); return; }
@@ -196,6 +196,18 @@ class HeliosPanel extends HTMLElement {
     if (idx < 0) return;
     page.items[idx] = next; this.state.sel = next.id; this.state.dirty = true; this._validate();
     this._renderGrid(); this._renderStatus();
+  }
+  /** The side panel's Card type: a fresh card of the new type in the same place. Settings don't carry over, so ask first if there are any. */
+  _changeType(type) {
+    const page = this._page(), idx = page.items.findIndex((i) => i.id === this.state.sel), current = page.items[idx];
+    if (!current || current.type === type || !S.TYPES[type]) return;
+    const others = this._allIds().filter((id) => id !== current.id), cell = { column: current.column, row: current.row };
+    const bare = (i) => { const { id, column, row, width, height, ...rest } = i; return JSON.stringify(rest); };
+    if (bare(current) !== bare(S.emptyItem(current.type, cell, others)) && !window.confirm(t('Zmienić typ karty? Jej ustawienia zostaną utracone.'))) { this._renderSide(); return; }
+    const next = S.emptyItem(type, cell, others);
+    if (!S.fits(page.items, next, current.id)) { next.width = current.width; next.height = current.height; } // the new type's default size doesn't fit here
+    if (!S.fits(page.items, next, current.id)) { next.width = 1; next.height = 1; }
+    page.items[idx] = next; this.state.sel = next.id; this._addType = type; this._touch();
   }
   _delete() {
     const page = this._page(); page.items = page.items.filter((i) => i.id !== this.state.sel); this.state.sel = null; this._touch();
@@ -287,16 +299,13 @@ class HeliosPanel extends HTMLElement {
       <button data-act="add-page" ${st.model.pages.length >= S.MAX_PAGES ? 'disabled' : ''}>${t('+ strona')}</button><button data-act="rename-page">${t('nazwa')}</button><button data-act="delete-page" ${st.model.pages.length < 2 ? 'disabled' : ''}>${t('usuń stronę')}</button></div>`;
     root.innerHTML = `<style>${STYLE}</style>${bar}${notices}${tabs}
       <div class="work"><div><div class="screen"><div class="top">HELIOS ${st.page === 0 ? '' : t('· strona {n} z {total} (na zegarze: przesuń palcem)', { n: st.page + 1, total: st.model.pages.length })}</div><div class="grid" id="grid"></div></div>
-      <div class="row"><label class="muted">${t('Nowa karta:')} <select id="addtype">${Object.entries(S.TYPES).filter(([, d]) => !d.legacy).map(([k, d]) => `<option value="${k}" ${(this._addType || 'tile') === k ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select> ${t('- kliknij pustą komórkę')}</label></div><div id="errors">${this._errorsHtml()}</div></div>
+      <div class="row muted">${t('Kliknij + w pustej komórce, aby dodać kartę.')}</div><div id="errors">${this._errorsHtml()}</div></div>
       <div class="side" id="side"></div></div>`;
     this._wire();
     this._renderGrid();
     this._renderSide();
   }
-  _wire() {
-    const addtype = this.shadowRoot.getElementById('addtype');
-    if (addtype) addtype.addEventListener('change', (e) => { this._addType = e.target.value; });
-  }
+  _wire() {}
   _renderGrid() {
     const grid = this.shadowRoot.getElementById('grid');
     if (!grid || !this.state.model) return;
@@ -327,8 +336,12 @@ class HeliosPanel extends HTMLElement {
     this._form = null;
     if (!item) { side.innerHTML = `<h3>${t('Karta')}</h3><p class="muted">${t('Kliknij kartę, aby ją edytować, albo pustą komórkę, aby dodać nową.')}</p>`; return; }
     const def = S.TYPES[item.type] || { label: item.type, fields: [] };
-    side.innerHTML = `<h3>${def.label}</h3><div id="form"></div>
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const types = Object.entries(S.TYPES).filter(([k, d]) => !d.legacy || k === item.type); // a legacy card shows its own type; "Convert to tile" is the way out
+    side.innerHTML = `<h3>${t('Karta')}</h3><label class="f" for="cardtype">${t('Typ karty')}</label>
+      <select id="cardtype">${types.map(([k, d]) => `<option value="${k}" ${k === item.type ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select><div id="form"></div>
       <div class="row">${def.legacy && S.toTile(item) ? `<button data-act="convert">${t('Zamień na tile')}</button>` : ''}<button data-act="delete">${t('Usuń')}</button><button data-act="close">${t('Zamknij')}</button></div>`;
+    side.querySelector('#cardtype').addEventListener('change', (e) => this._changeType(e.target.value));
     const host = side.querySelector('#form'), schema = S.schemaFor(item.type, item, st.legacyVersion), data = S.toForm(item);
     // The form outlives single edits, so every commit reads the item as it is now (renamed, converted), never the one it was built for.
     const commit = (value) => {
