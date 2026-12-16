@@ -262,11 +262,11 @@ async def _rollback(hass: HomeAssistant, data: dict, pending: dict, user_id: str
     if user_id:
         entry = _entry_by_user(hass, user_id)
         if entry is not None:
-            names.append("wpis")
+            names.append("entry")
             steps.append(hass.config_entries.async_remove(entry.entry_id))
         names.append("user")
         steps.append(identity.async_remove_identity(hass, user_id))
-    names.append("token MA")
+    names.append("MA token")
     steps.append(identity.async_revoke_music_section(hass, music))
     try:
         async with asyncio.timeout(ROLLBACK_TIMEOUT_SECONDS):
