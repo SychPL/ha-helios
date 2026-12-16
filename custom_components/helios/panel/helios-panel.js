@@ -81,7 +81,7 @@ class HeliosPanel extends HTMLElement {
   async _loadClocks() {
     const st = this.state;
     try { st.clocks = (await this._hass.callWS({ type: 'helios/clocks' })).clocks; }
-    catch (err) { st.clocks = []; st.notice = 'Nie udało się pobrać listy zegarów: ' + (err.message || err.code || err); }
+    catch (err) { st.clocks = []; st.notice = 'Nie udało się pobrać listy zegarów: ' + errorText(err); }
     const clock = st.clocks.find((c) => c.entry_id === st.clockId) || st.clocks[0];
     if (clock) { st.clockId = clock.entry_id; st.urlPath = clock.dashboard_path; }
   }
@@ -104,7 +104,7 @@ class HeliosPanel extends HTMLElement {
       if (!st.dashboards.some((d) => d.url_path === urlPath)) st.dashboards.push({ url_path: urlPath, title: `Helios - ${clock.name}`, mode: 'storage' });
       await this._loadDashboard();
       st.notice = st.model ? `${clock.name} ma teraz własny dashboard ${urlPath} - zegar przełączy się sam.` : `${clock.name} przełączony na ${urlPath}, ale nie udało się go wczytać - użyj Przeładuj.`;
-    } catch (err) { st.notice = 'Nie udało się utworzyć własnego dashboardu: ' + (err.message || err.code || err); }
+    } catch (err) { st.notice = 'Nie udało się utworzyć własnego dashboardu: ' + errorText(err); }
     finally { st.saving = false; this._render(); }
   }
   async _fetch(urlPath, strict = false) {
@@ -118,7 +118,7 @@ class HeliosPanel extends HTMLElement {
     const urlPath = st.urlPath;
     let doc;
     try { doc = await this._fetch(urlPath); }
-    catch (err) { st.doc = null; st.model = null; st.notice = 'Nie udało się wczytać pulpitu: ' + (err.message || err.code || err); this._render(); return; }
+    catch (err) { st.doc = null; st.model = null; st.notice = 'Nie udało się wczytać pulpitu: ' + errorText(err); this._render(); return; }
     if (st.urlPath !== urlPath) return; // the user moved on to another dashboard while this one loaded
     st.doc = doc;
     const parsed = S.fromLovelace(st.doc);
@@ -134,7 +134,7 @@ class HeliosPanel extends HTMLElement {
       await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: st.urlPath, title: 'Helios', icon: 'mdi:clock-digital', show_in_sidebar: true, require_admin: true, mode: 'storage' });
       st.dashboards = (await this._hass.callWS({ type: 'lovelace/dashboards/list' })).filter((d) => d.mode === 'storage');
       await this._loadDashboard();
-    } catch (err) { st.notice = 'Nie udało się utworzyć pulpitu: ' + (err.message || err.code || err); this._render(); }
+    } catch (err) { st.notice = 'Nie udało się utworzyć pulpitu: ' + errorText(err); this._render(); }
   }
   async _save() {
     const st = this.state;
@@ -166,7 +166,7 @@ class HeliosPanel extends HTMLElement {
       const verify = await this._fetch(urlPath);
       st.doc = verify; st.baseline = JSON.stringify(verify.helios ?? null); st.legacyVersion = null; st.dirty = false; st.stale = false;
       st.notice = JSON.stringify(verify.helios) === JSON.stringify(next.helios) ? 'Zapisano - zegar odświeży się sam.' : 'Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.';
-    } catch (err) { st.notice = 'Zapis nie powiódł się: ' + (err.message || err.code || err); }
+    } catch (err) { st.notice = 'Zapis nie powiódł się: ' + errorText(err); }
     finally { st.saving = false; this._render(); }
   }
 
@@ -346,6 +346,14 @@ class HeliosPanel extends HTMLElement {
       host.appendChild(f); this._form = f;
     } else host.appendChild(fallbackForm(schema, data, this._hass, commit));
   }
+}
+
+/** A failed call's reason. A dropped connection (e.g. an HA restart) rejects with the whole result message,
+ * {type, success, error: {code, message}}, which would otherwise show as "[object Object]". */
+function errorText(err) {
+  const e = err && typeof err === 'object' && err.error && typeof err.error === 'object' ? err.error : err;
+  if (e && typeof e === 'object') return e.message || e.code || JSON.stringify(e);
+  return String(e);
 }
 
 /** ha-form is a lazy chunk: it exists only after some HA editor loaded it. Card helpers force that load; a timeout falls back to plain inputs. */
