@@ -2,6 +2,7 @@
 // one tab per paired clock (SPEC 0.16): each tab edits the dashboard that clock shows.
 // Vanilla ES module, no build step. The model, validation and forms live in helios-schema.js (node-testable).
 import * as S from './helios-schema.js';
+import { t, setLanguage } from './helios-i18n.js';
 
 const STYLE = `
 :host{display:block;padding:16px;font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif);color:var(--primary-text-color);box-sizing:border-box}
@@ -56,6 +57,11 @@ class HeliosPanel extends HTMLElement {
   set panel(p) { this._cfg = (p && p.config) || {}; if (!this.state.urlPath) this.state.urlPath = this._cfg.dashboard_path || 'helios-clock'; }
   set hass(h) {
     this._hass = h;
+    if (h) {
+      const lang = setLanguage((h.locale && h.locale.language) || h.language);
+      if (this._lang !== undefined && this._lang !== lang && this._loaded) { this._lang = lang; this._render(); }
+      this._lang = lang;
+    }
     if (h && !this._loaded) { this._loaded = true; this._load(); }
     else if (h && this._form) this._form.hass = h;
     if (h && this._loaded && this.state.model) this._renderGrid(); // live state text on the preview
@@ -81,7 +87,7 @@ class HeliosPanel extends HTMLElement {
   async _loadClocks() {
     const st = this.state;
     try { st.clocks = (await this._hass.callWS({ type: 'helios/clocks' })).clocks; }
-    catch (err) { st.clocks = []; st.notice = 'Nie udało się pobrać listy zegarów: ' + (err.message || err.code || err); }
+    catch (err) { st.clocks = []; st.notice = t('Nie udało się pobrać listy zegarów: {error}', { error: err.message || err.code || err }); }
     const clock = st.clocks.find((c) => c.entry_id === st.clockId) || st.clocks[0];
     if (clock) { st.clockId = clock.entry_id; st.urlPath = clock.dashboard_path; }
   }
@@ -103,8 +109,8 @@ class HeliosPanel extends HTMLElement {
       clock.dashboard_path = urlPath; st.urlPath = urlPath;
       if (!st.dashboards.some((d) => d.url_path === urlPath)) st.dashboards.push({ url_path: urlPath, title: `Helios - ${clock.name}`, mode: 'storage' });
       await this._loadDashboard();
-      st.notice = st.model ? `${clock.name} ma teraz własny dashboard ${urlPath} - zegar przełączy się sam.` : `${clock.name} przełączony na ${urlPath}, ale nie udało się go wczytać - użyj Przeładuj.`;
-    } catch (err) { st.notice = 'Nie udało się utworzyć własnego dashboardu: ' + (err.message || err.code || err); }
+      st.notice = st.model ? t('{name} ma teraz własny dashboard {path} - zegar przełączy się sam.', { name: clock.name, path: urlPath }) : t('{name} przełączony na {path}, ale nie udało się go wczytać - użyj Przeładuj.', { name: clock.name, path: urlPath });
+    } catch (err) { st.notice = t('Nie udało się utworzyć własnego dashboardu: {error}', { error: err.message || err.code || err }); }
     finally { st.saving = false; this._render(); }
   }
   async _fetch(urlPath, strict = false) {
@@ -114,11 +120,11 @@ class HeliosPanel extends HTMLElement {
   async _loadDashboard() {
     const st = this.state;
     st.sel = null; st.dirty = false; st.stale = false; st.errors = [];
-    if (!st.dashboards.some((d) => d.url_path === st.urlPath)) { st.doc = null; st.model = null; st.notice = `Brak pulpitu ${st.urlPath} w trybie storage.`; this._render(); return; }
+    if (!st.dashboards.some((d) => d.url_path === st.urlPath)) { st.doc = null; st.model = null; st.notice = t('Brak pulpitu {path} w trybie storage.', { path: st.urlPath }); this._render(); return; }
     const urlPath = st.urlPath;
     let doc;
     try { doc = await this._fetch(urlPath); }
-    catch (err) { st.doc = null; st.model = null; st.notice = 'Nie udało się wczytać pulpitu: ' + (err.message || err.code || err); this._render(); return; }
+    catch (err) { st.doc = null; st.model = null; st.notice = t('Nie udało się wczytać pulpitu: {error}', { error: err.message || err.code || err }); this._render(); return; }
     if (st.urlPath !== urlPath) return; // the user moved on to another dashboard while this one loaded
     st.doc = doc;
     const parsed = S.fromLovelace(st.doc);
@@ -134,14 +140,14 @@ class HeliosPanel extends HTMLElement {
       await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: st.urlPath, title: 'Helios', icon: 'mdi:clock-digital', show_in_sidebar: true, require_admin: true, mode: 'storage' });
       st.dashboards = (await this._hass.callWS({ type: 'lovelace/dashboards/list' })).filter((d) => d.mode === 'storage');
       await this._loadDashboard();
-    } catch (err) { st.notice = 'Nie udało się utworzyć pulpitu: ' + (err.message || err.code || err); this._render(); }
+    } catch (err) { st.notice = t('Nie udało się utworzyć pulpitu: {error}', { error: err.message || err.code || err }); this._render(); }
   }
   async _save() {
     const st = this.state;
     if (!st.model || st.saving) return;
     st.errors = S.validate(st.model);
     if (st.errors.length) { this._render(); return; }
-    if (st.legacyVersion != null && !window.confirm(`Dokument w wersji ${st.legacyVersion} zostanie zapisany w wersji 6. Wymaga Heliosa 0.12 - starszy zegar odrzuci go i zachowa poprzedni układ. Zapisać?`)) return;
+    if (st.legacyVersion != null && !window.confirm(t('Dokument w wersji {version} zostanie zapisany w wersji 6. Wymaga Heliosa 0.12 - starszy zegar odrzuci go i zachowa poprzedni układ. Zapisać?', { version: st.legacyVersion }))) return;
     // the target and the document are pinned for the whole save: the selector is disabled meanwhile, and a switch that
     // slipped through could otherwise write this dashboard's whole config over another one
     const urlPath = st.urlPath, model = st.model;
@@ -151,22 +157,22 @@ class HeliosPanel extends HTMLElement {
       st.clocks = clocks;
       const incompatible = S.incompatibleClocks(model, clocks, urlPath);
       if (incompatible.length) {
-        st.notice = `Nie zapisano: układ wymaga Heliosa ${S.requiredAppVersion(model)}. Zaktualizuj zegary korzystające z tego pulpitu: ${incompatible.map((c) => `${c.name} (${c.app_version || 'wersja nieznana'})`).join(', ')}.`;
+        st.notice = t('Nie zapisano: układ wymaga Heliosa {version}. Zaktualizuj zegary korzystające z tego pulpitu: {clocks}.', { version: S.requiredAppVersion(model), clocks: incompatible.map((c) => `${c.name} (${c.app_version || t('wersja nieznana')})`).join(', ') });
         return;
       }
       const fresh = await this._fetch(urlPath);
       if (JSON.stringify(fresh.helios ?? null) !== st.baseline) {
         st.doc = fresh; const parsed = S.fromLovelace(fresh); st.model = parsed.model; st.legacyVersion = parsed.legacyVersion;
         st.baseline = JSON.stringify(fresh.helios ?? null); st.sel = null; st.dirty = false; st.stale = false; st.page = 0;
-        st.notice = 'Konfiguracja zmieniła się w międzyczasie - wczytano nową wersję, nanieś zmiany ponownie.';
+        st.notice = t('Konfiguracja zmieniła się w międzyczasie - wczytano nową wersję, nanieś zmiany ponownie.');
         return;
       }
       const next = structuredClone(fresh); next.helios = S.toHelios(model);
       await this._hass.callWS({ type: 'lovelace/config/save', url_path: urlPath, config: next });
       const verify = await this._fetch(urlPath);
       st.doc = verify; st.baseline = JSON.stringify(verify.helios ?? null); st.legacyVersion = null; st.dirty = false; st.stale = false;
-      st.notice = JSON.stringify(verify.helios) === JSON.stringify(next.helios) ? 'Zapisano - zegar odświeży się sam.' : 'Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.';
-    } catch (err) { st.notice = 'Zapis nie powiódł się: ' + (err.message || err.code || err); }
+      st.notice = JSON.stringify(verify.helios) === JSON.stringify(next.helios) ? t('Zapisano - zegar odświeży się sam.') : t('Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.');
+    } catch (err) { st.notice = t('Zapis nie powiódł się: {error}', { error: err.message || err.code || err }); }
     finally { st.saving = false; this._render(); }
   }
 
@@ -179,7 +185,7 @@ class HeliosPanel extends HTMLElement {
     const type = this._addType || 'tile';
     const item = S.emptyItem(type, cell, this._allIds());
     if (!S.fits(this._page().items, item)) { item.width = 1; item.height = 1; }
-    if (!S.fits(this._page().items, item)) { this.state.notice = `Element ${item.id} nakłada się na inny element`; this._render(); return; }
+    if (!S.fits(this._page().items, item)) { this.state.notice = t('Element {id} nakłada się na inny element', { id: item.id }); this._render(); return; }
     this._page().items.push(item); this.state.sel = item.id; this._touch();
   }
   /** A field edit: the model, the preview and the error list move, the form the user is typing in stays put. */
@@ -198,13 +204,13 @@ class HeliosPanel extends HTMLElement {
     if (tile) { this._commit(tile); this._renderSide(); } // a new type needs a new form
   }
   _addPage() {
-    const title = window.prompt('Nazwa strony', `Strona ${this.state.model.pages.length + 1}`);
+    const title = window.prompt(t('Nazwa strony'), t('Strona {n}', { n: this.state.model.pages.length + 1 }));
     if (title == null) return;
     const id = S.slug(title, this.state.model.pages.map((p) => p.id));
     this.state.model.pages.push({ id, title, items: [] }); this.state.page = this.state.model.pages.length - 1; this.state.sel = null; this._touch();
   }
   _renamePage() {
-    const p = this._page(), title = window.prompt('Nazwa strony', p.title || '');
+    const p = this._page(), title = window.prompt(t('Nazwa strony'), p.title || '');
     if (title == null) return;
     if (title.trim()) p.title = title.trim(); else delete p.title;
     this._touch();
@@ -212,7 +218,7 @@ class HeliosPanel extends HTMLElement {
   _deletePage() {
     if (this.state.model.pages.length < 2) return;
     const p = this._page();
-    if (!window.confirm(`Usunąć stronę ${p.title || p.id} z ${p.items.length} elementami?`)) return;
+    if (!window.confirm(t('Usunąć stronę {name} z {count} elementami?', { name: p.title || p.id, count: p.items.length }))) return;
     this.state.model.pages.splice(this.state.page, 1); this.state.page = Math.max(0, this.state.page - 1); this.state.sel = null; this._touch();
   }
 
@@ -240,20 +246,20 @@ class HeliosPanel extends HTMLElement {
   _onClockChange(entryId) {
     const st = this.state, clock = st.clocks.find((c) => c.entry_id === entryId);
     if (st.saving || !clock || entryId === st.clockId) return;
-    if (st.dirty && !window.confirm('Porzucić niezapisane zmiany?')) return;
+    if (st.dirty && !window.confirm(t('Porzucić niezapisane zmiany?'))) return;
     st.clockId = entryId; st.urlPath = clock.dashboard_path; st.notice = null; this._loadDashboard();
   }
   _errorsHtml() {
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    return this.state.errors.length ? `<ul class="err">${this.state.errors.map((e) => `<li>${e.page != null ? `strona ${e.page + 1}${e.id ? ` / ${esc(e.id)}` : ''}: ` : ''}${esc(e.msg)}</li>`).join('')}</ul>` : '';
+    return this.state.errors.length ? `<ul class="err">${this.state.errors.map((e) => `<li>${e.page != null ? `${t('strona {n}', { n: e.page + 1 })}${e.id ? ` / ${esc(e.id)}` : ''}: ` : ''}${esc(e.msg)}</li>`).join('')}</ul>` : '';
   }
   _renderStatus() {
     const st = this.state, root = this.shadowRoot, errors = root.getElementById('errors'), save = root.getElementById('save'), dirty = root.getElementById('dirty');
     if (errors) errors.innerHTML = this._errorsHtml();
     if (save) save.disabled = !st.model || st.saving || st.errors.length > 0 || (!st.dirty && st.legacyVersion == null);
-    if (dirty) dirty.textContent = st.dirty ? 'Niezapisane zmiany' : '';
+    if (dirty) dirty.textContent = st.dirty ? t('Niezapisane zmiany') : '';
     const own = root.getElementById('own');
-    if (own) { own.disabled = st.saving || st.dirty; own.title = st.dirty ? 'Najpierw zapisz albo przeładuj' : 'Kopia bieżącego dokumentu tylko dla tego zegara'; }
+    if (own) { own.disabled = st.saving || st.dirty; own.title = st.dirty ? t('Najpierw zapisz albo przeładuj') : t('Kopia bieżącego dokumentu tylko dla tego zegara'); }
   }
 
   // --- rendering ---
@@ -261,26 +267,26 @@ class HeliosPanel extends HTMLElement {
     const st = this.state, root = this.shadowRoot;
     const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const known = st.dashboards.some((d) => d.url_path === st.urlPath), clock = this._clock(), sharing = this._sharing();
-    const clocks = `<div class="tabs clocks">${st.clocks.map((c) => `<button class="${c.entry_id === st.clockId ? 'on' : ''}" data-act="clock" data-id="${esc(c.entry_id)}" ${st.saving ? 'disabled' : ''} title="${c.online ? 'połączony' : 'rozłączony'}"><span class="dot ${c.online ? 'online' : ''}"></span>${esc(c.name)}${c.area ? ` · ${esc(c.area)}` : ''} · v${esc(c.app_version || '?')}</button>`).join('')}</div>`;
-    const where = clock ? `<div class="muted">Dashboard: ${esc(st.urlPath)}${sharing.length ? ` · wspólny z: ${sharing.map((c) => esc(c.name)).join(', ')}` : ''}${st.model ? ` · wymaga Heliosa ${S.requiredAppVersion(st.model)}` : ''}</div>` : '';
+    const clocks = `<div class="tabs clocks">${st.clocks.map((c) => `<button class="${c.entry_id === st.clockId ? 'on' : ''}" data-act="clock" data-id="${esc(c.entry_id)}" ${st.saving ? 'disabled' : ''} title="${c.online ? t('połączony') : t('rozłączony')}"><span class="dot ${c.online ? 'online' : ''}"></span>${esc(c.name)}${c.area ? ` · ${esc(c.area)}` : ''} · v${esc(c.app_version || '?')}</button>`).join('')}</div>`;
+    const where = clock ? `<div class="muted">Dashboard: ${esc(st.urlPath)}${sharing.length ? t(' · wspólny z: {names}', { names: sharing.map((c) => esc(c.name)).join(', ') }) : ''}${st.model ? t(' · wymaga Heliosa {version}', { version: S.requiredAppVersion(st.model) }) : ''}</div>` : '';
     const bar = `${clocks}<div class="bar">
-      ${known ? '' : '<button data-act="create">Utwórz pulpit</button>'}
-      ${clock && known && sharing.length ? `<button id="own" data-act="own" ${st.saving || st.dirty ? 'disabled' : ''} title="${st.dirty ? 'Najpierw zapisz albo przeładuj' : 'Kopia bieżącego dokumentu tylko dla tego zegara'}">Własny dashboard</button>` : ''}
-      <button data-act="reload" ${st.saving ? 'disabled' : ''}>Przeładuj</button>
-      <button class="primary" id="save" data-act="save" ${!st.model || st.saving || st.errors.length || (!st.dirty && st.legacyVersion == null) ? 'disabled' : ''}>${st.saving ? 'Zapisuję…' : 'Zapisz'}</button>
-      <span class="muted" id="dirty">${st.dirty ? 'Niezapisane zmiany' : ''}</span></div>${where}`;
+      ${known ? '' : `<button data-act="create">${t('Utwórz pulpit')}</button>`}
+      ${clock && known && sharing.length ? `<button id="own" data-act="own" ${st.saving || st.dirty ? 'disabled' : ''} title="${st.dirty ? t('Najpierw zapisz albo przeładuj') : t('Kopia bieżącego dokumentu tylko dla tego zegara')}">${t('Własny dashboard')}</button>` : ''}
+      <button data-act="reload" ${st.saving ? 'disabled' : ''}>${t('Przeładuj')}</button>
+      <button class="primary" id="save" data-act="save" ${!st.model || st.saving || st.errors.length || (!st.dirty && st.legacyVersion == null) ? 'disabled' : ''}>${st.saving ? t('Zapisuję…') : t('Zapisz')}</button>
+      <span class="muted" id="dirty">${st.dirty ? t('Niezapisane zmiany') : ''}</span></div>${where}`;
     const notices = [
-      st.stale ? '<div class="notice warn">Zmieniono poza edytorem - Przeładuj, aby zobaczyć aktualny układ.</div>' : '',
+      st.stale ? `<div class="notice warn">${t('Zmieniono poza edytorem - Przeładuj, aby zobaczyć aktualny układ.')}</div>` : '',
       st.notice ? `<div class="notice ${st.legacyVersion != null ? 'warn' : ''}">${esc(st.notice)}</div>` : '',
-      st.formsReady === false ? '<div class="notice">Formularze HA niedostępne - używam prostych pól.</div>' : '',
-      st.clocks.length === 0 ? '<div class="notice">Brak sparowanych zegarów.</div>' : '',
+      st.formsReady === false ? `<div class="notice">${t('Formularze HA niedostępne - używam prostych pól.')}</div>` : '',
+      st.clocks.length === 0 ? `<div class="notice">${t('Brak sparowanych zegarów.')}</div>` : '',
     ].join('');
     if (!st.model) { root.innerHTML = `<style>${STYLE}</style>${bar}${notices}`; this._wire(); return; }
-    const tabs = `<div class="tabs">${st.model.pages.map((p, n) => `<button class="${n === st.page ? 'on' : ''}" data-act="page" data-n="${n}">${esc(p.title || p.id)}</button>`).join('')}
-      <button data-act="add-page" ${st.model.pages.length >= S.MAX_PAGES ? 'disabled' : ''}>+ strona</button><button data-act="rename-page">nazwa</button><button data-act="delete-page" ${st.model.pages.length < 2 ? 'disabled' : ''}>usuń stronę</button></div>`;
+    const tabs = `<div class="tabs">${st.model.pages.map((p, n) => `<button class="${n === st.page ? 'on' : ''}" data-act="page" data-n="${n}">${esc(p.title || pageLabel(p.id))}</button>`).join('')}
+      <button data-act="add-page" ${st.model.pages.length >= S.MAX_PAGES ? 'disabled' : ''}>${t('+ strona')}</button><button data-act="rename-page">${t('nazwa')}</button><button data-act="delete-page" ${st.model.pages.length < 2 ? 'disabled' : ''}>${t('usuń stronę')}</button></div>`;
     root.innerHTML = `<style>${STYLE}</style>${bar}${notices}${tabs}
-      <div class="work"><div><div class="screen"><div class="top">HELIOS ${st.page === 0 ? '' : '· strona ' + (st.page + 1) + ' z ' + st.model.pages.length + ' (na zegarze: przesuń palcem)'}</div><div class="grid" id="grid"></div></div>
-      <div class="row"><label class="muted">Nowa karta: <select id="addtype">${Object.entries(S.TYPES).filter(([, d]) => !d.legacy).map(([k, d]) => `<option value="${k}" ${(this._addType || 'tile') === k ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select> - kliknij pustą komórkę</label></div><div id="errors">${this._errorsHtml()}</div></div>
+      <div class="work"><div><div class="screen"><div class="top">HELIOS ${st.page === 0 ? '' : t('· strona {n} z {total} (na zegarze: przesuń palcem)', { n: st.page + 1, total: st.model.pages.length })}</div><div class="grid" id="grid"></div></div>
+      <div class="row"><label class="muted">${t('Nowa karta:')} <select id="addtype">${Object.entries(S.TYPES).filter(([, d]) => !d.legacy).map(([k, d]) => `<option value="${k}" ${(this._addType || 'tile') === k ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select> ${t('- kliknij pustą komórkę')}</label></div><div id="errors">${this._errorsHtml()}</div></div>
       <div class="side" id="side"></div></div>`;
     this._wire();
     this._renderGrid();
@@ -297,7 +303,7 @@ class HeliosPanel extends HTMLElement {
     const bad = new Set(st.errors.filter((e) => e.page === st.page && e.id).map((e) => e.id));
     const used = S.occupied(page.items);
     const cells = [];
-    for (let r = 1; r <= S.ROWS; r++) for (let c = 1; c <= S.COLUMNS; c++) if (!used.has(`${c},${r}`)) cells.push(`<button class="cell" data-act="cell" data-c="${c}" data-r="${r}" style="grid-column:${c};grid-row:${r}" title="Dodaj kartę">+</button>`);
+    for (let r = 1; r <= S.ROWS; r++) for (let c = 1; c <= S.COLUMNS; c++) if (!used.has(`${c},${r}`)) cells.push(`<button class="cell" data-act="cell" data-c="${c}" data-r="${r}" style="grid-column:${c};grid-row:${r}" title="${t('Dodaj kartę')}">+</button>`);
     const cards = page.items.map((i) => {
       const def = S.TYPES[i.type], e = this._hass && i.entity ? this._hass.states[i.entity] : null;
       const title = i.title || (e && e.attributes.friendly_name) || (def ? def.label.split(' ')[0] : i.type);
@@ -306,10 +312,10 @@ class HeliosPanel extends HTMLElement {
       const readings = i.type === 'entities' ? S.entitiesPreview(i, hs) : null;
       const energy = i.type === 'energy' ? S.energyPreview(i, hs) : i.type === 'climate' ? S.climatePreview(i, hs) : i.type === 'alerts' ? S.alertsPreview(i, hs) : null;
       const plan = i.type === 'predbat' ? S.predbatPreview(i, hs) : null;
-      const value = plan ? plan.value : energy ? energy.value : i.type === 'day_plan' ? 'Wydarzenia i zadania na zegarze' : i.type === 'spotify' ? 'Otwórz' : i.type === 'assistant' ? (e && e.state !== 'idle' ? e.state : 'Rozmawiaj') : i.type === 'clock' ? '12:00' : i.type === 'music' ? '—' : i.type === 'cover_group' ? 'A / B' : e ? `${e.state}${e.attributes.unit_of_measurement ? ' ' + e.attributes.unit_of_measurement : ''}` : (i.entity || '');
+      const value = plan ? plan.value : energy ? energy.value : i.type === 'day_plan' ? t('Wydarzenia i zadania na zegarze') : i.type === 'spotify' ? t('Otwórz') : i.type === 'assistant' ? (e && e.state !== 'idle' ? e.state : t('Rozmawiaj')) : i.type === 'clock' ? '12:00' : i.type === 'music' ? '—' : i.type === 'cover_group' ? 'A / B' : e ? `${e.state}${e.attributes.unit_of_measurement ? ' ' + e.attributes.unit_of_measurement : ''}` : (i.entity || '');
       const body = readings ? `<div class="readings">${readings.rows.map((r) => `<div class="reading"><span class="label" title="${esc(r.title)}">${esc(r.title)}</span><span class="value" title="${esc(r.value)}">${esc(r.value)}</span></div>`).join('')}</div>` : `<div class="v">${esc(value)}</div>${plan && plan.detail ? `<div class="t">${esc(plan.detail)}</div>` : ''}`;
       return `<div class="card ${i.id === st.sel ? 'on' : ''} ${bad.has(i.id) ? 'bad' : ''}" data-act="card" data-id="${esc(i.id)}" style="grid-column:${i.column} / span ${i.width};grid-row:${i.row} / span ${i.height}">
-        <div class="t">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ''}<span>${esc(readings ? readings.title : energy ? energy.title : title)}</span></div>${body}${i.visible_when ? '<div class="t">warunkowy</div>' : ''}</div>`;
+        <div class="t">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ''}<span>${esc(readings ? readings.title : energy ? energy.title : title)}</span></div>${body}${i.visible_when ? `<div class="t">${t('warunkowy')}</div>` : ''}</div>`;
     });
     grid.innerHTML = cells.join('') + cards.join('');
   }
@@ -318,10 +324,10 @@ class HeliosPanel extends HTMLElement {
     if (!side) return;
     const st = this.state, item = st.sel ? this._page().items.find((i) => i.id === st.sel) : null;
     this._form = null;
-    if (!item) { side.innerHTML = '<h3>Karta</h3><p class="muted">Kliknij kartę, aby ją edytować, albo pustą komórkę, aby dodać nową.</p>'; return; }
+    if (!item) { side.innerHTML = `<h3>${t('Karta')}</h3><p class="muted">${t('Kliknij kartę, aby ją edytować, albo pustą komórkę, aby dodać nową.')}</p>`; return; }
     const def = S.TYPES[item.type] || { label: item.type, fields: [] };
     side.innerHTML = `<h3>${def.label}</h3><div id="form"></div>
-      <div class="row">${def.legacy && S.toTile(item) ? '<button data-act="convert">Zamień na tile</button>' : ''}<button data-act="delete">Usuń</button><button data-act="close">Zamknij</button></div>`;
+      <div class="row">${def.legacy && S.toTile(item) ? `<button data-act="convert">${t('Zamień na tile')}</button>` : ''}<button data-act="delete">${t('Usuń')}</button><button data-act="close">${t('Zamknij')}</button></div>`;
     const host = side.querySelector('#form'), schema = S.schemaFor(item.type, item, st.legacyVersion), data = S.toForm(item);
     // The form outlives single edits, so every commit reads the item as it is now (renamed, converted), never the one it was built for.
     const commit = (value) => {
@@ -331,7 +337,7 @@ class HeliosPanel extends HTMLElement {
       if (domainChanged) value = { ...value, action: S.defaultIntent(S.domainOf(value.entity)) }; // the old intent may not exist on the new domain
       const next = S.fromForm(current.type, { ...data, ...value });
       const entriesSchemaChanged = current.type === 'entities' && JSON.stringify(S.schemaFor(current.type, current, st.legacyVersion)) !== JSON.stringify(S.schemaFor(next.type, next, st.legacyVersion));
-      if (next.id !== current.id && this._allIds().includes(next.id)) { st.notice = `Powtórzony id: ${next.id}`; this._render(); return; }
+      if (next.id !== current.id && this._allIds().includes(next.id)) { st.notice = t('Powtórzony id: {id}', { id: next.id }); this._render(); return; }
       Object.assign(data, value);
       this._commit(next);
       if (domainChanged || entriesSchemaChanged) {
@@ -347,6 +353,9 @@ class HeliosPanel extends HTMLElement {
     } else host.appendChild(fallbackForm(schema, data, this._hass, commit));
   }
 }
+
+/** An untitled page's tab shows its id, capitalised for display only ("main" -> "Main"); the stored id is unchanged. */
+function pageLabel(id) { const s = String(id ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
 /** ha-form is a lazy chunk: it exists only after some HA editor loaded it. Card helpers force that load; a timeout falls back to plain inputs. */
 async function ensureHaForm() {
