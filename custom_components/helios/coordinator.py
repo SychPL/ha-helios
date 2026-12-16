@@ -96,7 +96,7 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         if version and version != self.entry.data.get("app_version"):
             self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, "app_version": version})
             registry = dr.async_get(self.hass)
-            device = registry.async_get_device(identifiers={(DOMAIN, self.installation_id)})
+            device = registry.async_get_device_by_identifier((DOMAIN, self.installation_id), self.entry.entry_id)
             if device is not None:
                 registry.async_update_device(device.id, sw_version=version)
         self.async_set_updated_data(state)

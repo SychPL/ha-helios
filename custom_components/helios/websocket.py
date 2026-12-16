@@ -116,7 +116,7 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict) -> None:
     sub_id = msg["id"]
     coordinator.attach(connection, sub_id)
 
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, installation_id)})
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, installation_id), entry.entry_id)
     _music_issue(hass, entry, section, device)
 
     @callback
@@ -190,7 +190,7 @@ def ws_clocks(hass: HomeAssistant, connection, msg: dict) -> None:
     entries = hass.data.get(DOMAIN, {}).get("entries", {})
     clocks = []
     for entry in hass.config_entries.async_entries(DOMAIN):
-        device = devices.async_get_device(identifiers={(DOMAIN, entry.data.get("installation_id"))})
+        device = devices.async_get_device_by_identifier((DOMAIN, entry.data.get("installation_id")), entry.entry_id)
         area = areas.async_get_area(device.area_id) if device and device.area_id else None
         coordinator = entries.get(entry.entry_id)
         clocks.append({
