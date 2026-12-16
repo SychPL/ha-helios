@@ -202,6 +202,9 @@ those tests, the node tests and an import check on every push.
 
 Strings live in `strings.json` (English) and `translations/pl.json` (Polish).
 Logs and exception texts are English; entity names come from translation keys,
-so they follow the language of each Home Assistant user.
+so they follow the language of each Home Assistant user. The dashboard editor
+panel does the same: Polish for Polish users, English for everyone else. Its
+texts live in `panel/helios-i18n.js`, keyed by the Polish source text, so
+another language is one more catalog there.
 
 The Polish README is kept as [README.pl.md](README.pl.md).

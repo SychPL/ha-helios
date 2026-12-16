@@ -58,6 +58,8 @@ async def test_panel_files_are_served_without_auth_and_nothing_else_is(hass, has
     assert "customElements.define('helios-panel'" in await response.text()
     schema = await client.get(f"{PANEL_STATIC_URL}/helios-schema.js")
     assert schema.status == 200 and "export function validate" in await schema.text()
+    i18n = await client.get(f"{PANEL_STATIC_URL}/helios-i18n.js")
+    assert i18n.status == 200 and "export function setLanguage" in await i18n.text()
     for name in ("package.json", "../__init__.py", "missing.js", "helios-panel.js.bak"):
         assert (await client.get(f"{PANEL_STATIC_URL}/{name}")).status == 404, name
     assert (await client.get(f"{PANEL_STATIC_URL}/..%2F__init__.py")).status != 200  # an encoded slash is refused before the view sees it

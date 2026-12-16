@@ -58,7 +58,7 @@ def music_source(hass: HomeAssistant) -> tuple[str, str] | None:
     if len(loaded) > 1:
         _LOGGER.info("Several Music Assistant entries, Helios uses %s", entry.data.get("url"))
     if not (entry.data.get("url") and entry.data.get("token")):
-        _LOGGER.warning("Wpis Music Assistant bez tokena (schemat < 28) - zegar bez muzyki")
+        _LOGGER.warning("The Music Assistant entry has no token (config schema < 28) - the clock gets no music")
         return None
     return entry.data["url"], entry.data["token"]
 
@@ -139,7 +139,7 @@ async def async_create_music_section(hass: HomeAssistant, installation_id: str, 
             sent = True  # from here on the server may have acted even if we never see the answer
             clock_token = await client.auth.create_token(name, user_id=user_id) if user_id else await client.auth.create_token(name)
     except ImportError:
-        _LOGGER.warning("music_assistant_client nie jest zainstalowany - zegar bez muzyki")
+        _LOGGER.warning("music_assistant_client is not installed - the clock gets no music")
         return None
     except (Exception, asyncio.CancelledError) as err:  # CancelledError: the pairing transaction timed out around us
         if type(err).__name__ == "InsufficientPermissions":

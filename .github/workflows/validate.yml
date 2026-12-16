@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --check custom_components/helios/panel/helios-panel.js && node --test tests/panel/schema.test.mjs
+      - run: node --check custom_components/helios/panel/helios-panel.js && node --check custom_components/helios/panel/helios-i18n.js && node --test tests/panel/schema.test.mjs tests/panel/i18n.test.mjs
   import-check:
     runs-on: ubuntu-latest
     steps:
