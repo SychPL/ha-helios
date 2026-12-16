@@ -134,10 +134,11 @@ class HeliosPanel extends HTMLElement {
     this._validate();
     this._render();
   }
+  /** The clock's document holds only the helios section (no views), so it stays out of the sidebar like the per-clock copies: the editor is its UI. */
   async _createDashboard() {
     const st = this.state;
     try {
-      await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: st.urlPath, title: 'Helios', icon: 'mdi:clock-digital', show_in_sidebar: true, require_admin: true, mode: 'storage' });
+      await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: st.urlPath, title: 'Helios', icon: 'mdi:clock-digital', show_in_sidebar: false, require_admin: true, mode: 'storage' });
       st.dashboards = (await this._hass.callWS({ type: 'lovelace/dashboards/list' })).filter((d) => d.mode === 'storage');
       await this._loadDashboard();
     } catch (err) { st.notice = t('Nie udało się utworzyć pulpitu: {error}', { error: err.message || err.code || err }); this._render(); }
