@@ -17,6 +17,7 @@ button:disabled{opacity:.5;cursor:default}
 .notice.error{background:var(--error-color,#db4437);color:#fff}
 .tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
 .tabs button.on{background:var(--primary-color);color:var(--text-primary-color,#fff)}
+.tabs input.tabedit{width:12em;padding:4px 8px;font:inherit;border:2px solid var(--primary-color);border-radius:4px}
 .clocks button .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--disabled-text-color,#999)}
 .clocks button .dot.online{background:var(--success-color,#43a047)}
 .work{display:grid;grid-template-columns:minmax(320px,2fr) minmax(280px,1fr);gap:16px}
@@ -52,6 +53,10 @@ class HeliosPanel extends HTMLElement {
     this.state = { clocks: [], clockId: null, dashboards: [], urlPath: null, doc: null, baseline: null, model: null, legacyVersion: null, notice: null, page: 0, sel: null, dirty: false, stale: false, saving: false, formsReady: null, errors: [] };
     this._hass = null; this._loaded = false; this._unsub = null;
     this.shadowRoot.addEventListener('click', (e) => this._click(e));
+    this.shadowRoot.addEventListener('dblclick', (e) => {
+      const el = e.composedPath().find((n) => n instanceof HTMLElement && n.dataset && n.dataset.act === 'page');
+      if (el && Number(el.dataset.n) === this.state.page && !this.state.saving) this._renamePage();
+    });
     this._beforeUnload = (e) => { if (this.state.dirty) { e.preventDefault(); e.returnValue = ''; } };
   }
   set panel(p) { this._cfg = (p && p.config) || {}; if (!this.state.urlPath) this.state.urlPath = this._cfg.dashboard_path || 'helios-clock'; }
@@ -216,17 +221,32 @@ class HeliosPanel extends HTMLElement {
     const item = this._page().items.find((i) => i.id === this.state.sel), tile = item && S.toTile(item);
     if (tile) { this._commit(tile); this._renderSide(); } // a new type needs a new form
   }
+  /** A new page gets a default name and opens its tab for renaming right away; its id follows the name it ends up with. */
   _addPage() {
-    const title = window.prompt(t('Nazwa strony'), t('Strona {n}', { n: this.state.model.pages.length + 1 }));
-    if (title == null) return;
+    const title = t('Strona {n}', { n: this.state.model.pages.length + 1 });
     const id = S.slug(title, this.state.model.pages.map((p) => p.id));
-    this.state.model.pages.push({ id, title, items: [] }); this.state.page = this.state.model.pages.length - 1; this.state.sel = null; this._touch();
+    this.state.model.pages.push({ id, title, items: [] }); this.state.page = this.state.model.pages.length - 1; this.state.sel = null;
+    this._renaming = { page: this.state.page, added: true }; this._touch();
   }
-  _renamePage() {
-    const p = this._page(), title = window.prompt(t('Nazwa strony'), p.title || '');
-    if (title == null) return;
-    if (title.trim()) p.title = title.trim(); else delete p.title;
-    this._touch();
+  /** Rename in place: the current tab becomes a text field (Enter or clicking away keeps it, Escape leaves the name as it was). */
+  _renamePage() { this._renaming = { page: this.state.page, added: false }; this._render(); }
+  _wireRename() {
+    const input = this.shadowRoot.getElementById('pagename');
+    if (!input) return;
+    const finish = (keep) => {
+      const r = this._renaming;
+      if (!r) return;
+      this._renaming = null;
+      const p = this.state.model.pages[r.page], title = input.value.trim();
+      if (keep && p && title !== (p.title || '')) {
+        if (title) p.title = title; else if (!r.added) delete p.title; // a new page keeps its default name rather than none
+        if (r.added && title) p.id = S.slug(title, this.state.model.pages.filter((o) => o !== p).map((o) => o.id));
+        this._touch();
+      } else this._render();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false); });
+    input.addEventListener('blur', () => finish(true));
+    input.focus(); input.select();
   }
   _deletePage() {
     if (this.state.model.pages.length < 2) return;
@@ -295,7 +315,9 @@ class HeliosPanel extends HTMLElement {
       st.clocks.length === 0 ? `<div class="notice">${t('Brak sparowanych zegarów.')}</div>` : '',
     ].join('');
     if (!st.model) { root.innerHTML = `<style>${STYLE}</style>${bar}${notices}`; this._wire(); return; }
-    const tabs = `<div class="tabs">${st.model.pages.map((p, n) => `<button class="${n === st.page ? 'on' : ''}" data-act="page" data-n="${n}">${esc(p.title || pageLabel(p.id))}</button>`).join('')}
+    const tabs = `<div class="tabs">${st.model.pages.map((p, n) => this._renaming && this._renaming.page === n
+      ? `<input class="tabedit" id="pagename" maxlength="40" value="${esc(p.title || '')}" placeholder="${esc(pageLabel(p.id))}" aria-label="${t('Nazwa strony')}">`
+      : `<button class="${n === st.page ? 'on' : ''}" data-act="page" data-n="${n}" ${n === st.page ? `title="${t('Kliknij dwukrotnie, aby zmienić nazwę')}"` : ''}>${esc(p.title || pageLabel(p.id))}</button>`).join('')}
       <button data-act="add-page" ${st.model.pages.length >= S.MAX_PAGES ? 'disabled' : ''}>${t('+ strona')}</button><button data-act="rename-page">${t('nazwa')}</button><button data-act="delete-page" ${st.model.pages.length < 2 ? 'disabled' : ''}>${t('usuń stronę')}</button></div>`;
     root.innerHTML = `<style>${STYLE}</style>${bar}${notices}${tabs}
       <div class="work"><div><div class="screen"><div class="top">HELIOS ${st.page === 0 ? '' : t('· strona {n} z {total} (na zegarze: przesuń palcem)', { n: st.page + 1, total: st.model.pages.length })}</div><div class="grid" id="grid"></div></div>
@@ -304,6 +326,7 @@ class HeliosPanel extends HTMLElement {
     this._wire();
     this._renderGrid();
     this._renderSide();
+    this._wireRename();
   }
   _wire() {}
   _renderGrid() {

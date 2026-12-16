@@ -182,6 +182,7 @@ const EN = {
   'Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.': 'Saved, but what was read back differs from what was saved - check the raw configuration editor.',
   'Zapis nie powiódł się: {error}': 'Save failed: {error}',
   'Nazwa strony': 'Page name',
+  'Kliknij dwukrotnie, aby zmienić nazwę': 'Double-click to rename',
   'Strona {n}': 'Page {n}',
   'Usunąć stronę {name} z {count} elementami?': 'Delete page {name} with {count} items?',
   'Porzucić niezapisane zmiany?': 'Discard unsaved changes?',
