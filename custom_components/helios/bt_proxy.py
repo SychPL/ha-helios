@@ -127,6 +127,8 @@ class HeliosScanner(BaseHaRemoteScanner):
     """Advertisements seen by one clock."""
 
     proxy: BluetoothProxy | None = None
+    packets = 0
+    last_packet: float | None = None
 
     def get_allocations(self) -> Allocations | None:
         """Slots in use on the clock, so Home Assistant's connection scoring and diagnostics see real capacity."""
@@ -154,6 +156,8 @@ class HeliosScanner(BaseHaRemoteScanner):
             if not data or len(data) > MAX_ADVERTISEMENT:
                 continue
             self._async_on_raw_advertisement(address, rssi, data, self._details, now - age)
+            self.packets += 1
+            self.last_packet = max(self.last_packet or 0, now - age)
 
 
 class HeliosClient(BaseBleakClient):
@@ -366,6 +370,19 @@ class BluetoothProxy:
             and self.coordinator.connection is not None
             and CAPABILITY in self.coordinator.capabilities
         )
+
+    @callback
+    def diagnostics(self) -> dict:
+        """Aggregate counters only. No device addresses, names or advertising data in the panel."""
+        scanner = self.scanner
+        last = scanner.last_packet if scanner is not None else None
+        return {
+            "active": self.active,
+            "packets": scanner.packets if scanner is not None else 0,
+            "last_packet_seconds": max(0, int(time.monotonic() - last)) if last is not None else None,
+            "slots": SLOTS,
+            "in_use": len(self.clients) + self.connecting,
+        }
 
     def can_connect(self) -> bool:
         return self.active and len(self.clients) + self.connecting < SLOTS

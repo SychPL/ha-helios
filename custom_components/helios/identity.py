@@ -213,7 +213,8 @@ async def async_revoke_music_section(hass: HomeAssistant, section: dict | None) 
         _LOGGER.warning("Could not revoke the clock's Music Assistant token: %s", type(err).__name__)
 
 
-MUSIC_OPTION_KEYS = ("music_token", "music_url", "sendspin_url")
+MUSIC_ACCESS_KEYS = ("music_token", "music_url")
+MUSIC_OPTION_KEYS = (*MUSIC_ACCESS_KEYS, "sendspin_url")
 
 
 def inherited_music_options(hass: HomeAssistant) -> dict:
@@ -241,7 +242,9 @@ def preferred_pipeline(hass: HomeAssistant) -> str | None:
 def connection_payload(hass: HomeAssistant, entry_data: dict, options: dict) -> dict:
     section = entry_data.get("music_assistant")
     music = None
-    if section:
+    manual = (options.get("music_token") or "").strip()
+    # Do not send a retired credential while an options edit is still in flight.
+    if section and (not manual or section.get("token") == manual) and (manual or not section.get("manual")):
         url = (options.get("music_url") or section["url"]).rstrip("/")  # the option wins when the server reports an address the clock cannot use
         music = {"url": url, "token": section["token"], "sendspin_url": options.get("sendspin_url") or sendspin_url_for(url)}
     return {"type": "connection", "pipeline": preferred_pipeline(hass), "dashboard_path": dashboard_path_for(entry_data), "music_assistant": music, "diagnostics_url": options.get("diagnostics_url") or None, "bluetooth": bool(options.get("bluetooth_proxy", True))}

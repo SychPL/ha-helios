@@ -302,3 +302,18 @@ async def test_malformed_advertisements_never_register_a_device(hass, clock):
     for data in ([DEVICE, True, b64(ADVERTISEMENT), 0], [DEVICE, -56, b64(ADVERTISEMENT), "nan"], [DEVICE, -56, b64(ADVERTISEMENT), -1], [DEVICE, -56, b64(ADVERTISEMENT), 999999], [DEVICE + "\n", -56, b64(ADVERTISEMENT), 0]):
         clock.proxy.on_advertisements([data])
     assert bluetooth.async_ble_device_from_address(hass, DEVICE, connectable=True) is None
+
+
+async def test_admin_sees_only_aggregate_scanner_health(hass, clock, hass_ws_client):
+    await clock.connect()
+    assert clock.proxy.diagnostics()["last_packet_seconds"] is None
+    await clock.send({"type": "helios/state", "state": {"bluetooth_state": "scanning"}})
+    await clock.send({"type": "helios/bt/adv", "adv": [["bad", -60, "!!!", 0]]})
+    await heard(clock)
+    admin = await hass_ws_client(hass)
+    await admin.send_json({"id": 1, "type": "helios/clocks"})
+    stats = (await admin.receive_json())["result"]["clocks"][0]["bluetooth"]
+    age = stats.pop("last_packet_seconds")
+    assert 0 <= age < 5
+    assert stats == {"active": True, "packets": 1, "in_use": 0, "slots": 3, "state": "scanning"}
+    assert DEVICE not in str(stats)

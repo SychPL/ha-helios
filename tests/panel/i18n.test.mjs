@@ -94,3 +94,14 @@ test('previews use English words and a decimal point in English', () => {
   assert.equal(withLanguage('en', () => S.alertsPreview({ sources: [] }, states).value), '0 · No alerts');
   assert.deepEqual(withLanguage('en', () => S.predbatPreview({ entity: 'sensor.p' }, { 'sensor.p': { state: 'Demand', attributes: {} } })), { value: 'Demand', detail: 'Normal self-consumption' });
 });
+
+test('Bluetooth health is localized, including legacy clocks and an immediate packet', () => {
+  const bt = { active: true, packets: 15, last_packet_seconds: 0, slots: 3, in_use: 1 };
+  assert.equal(S.bluetoothSummary(null), '');
+  assert.match(S.bluetoothSummary(bt), /skaner zarejestrowany/);
+  assert.match(S.bluetoothSummary({ ...bt, state: 'permission' }), /lokalizacji/);
+  withLanguage('en', () => {
+    assert.equal(S.bluetoothSummary({ ...bt, state: 'scanning' }), 'scanning · packets: 15 · last seen 0 s ago · connections: 1/3');
+    assert.equal(S.bluetoothSummary({ active: false, state: 'disabled' }), 'disabled in HA');
+  });
+});

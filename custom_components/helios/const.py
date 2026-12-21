@@ -92,6 +92,20 @@ def parse_pair_request(body: object) -> dict | None:
     return {"installation_id": installation_id, "code": code, "app_version": app_version, "version_code": version_code}
 
 
+def valid_endpoint(value: str, schemes: tuple[str, ...] = ("http", "https"), *, query: bool = False) -> bool:
+    """A network URL with a host, no embedded credentials, and a valid optional port."""
+    if not value or len(value) > 8192 or "\\" in value or any(c.isspace() or ord(c) < 32 for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        return bool(
+            parts.scheme in schemes and parts.hostname and parts.username is None
+            and parts.port != 0 and not parts.fragment and (query or not parts.query)
+        )
+    except ValueError:
+        return False
+
+
 def sendspin_url_for(url: str) -> str:
     """Sendspin lives next to the MA API on port 8927 (SPEC 0.6 / docs/ma-api-2.10.3.md)."""
     if not url:

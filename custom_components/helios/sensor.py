@@ -15,6 +15,7 @@ from .entity import HeliosEntity
 SENSORS = (
     ("app_version", EntityCategory.DIAGNOSTIC, "mdi:cellphone-arrow-down", None, None),
     ("voice_state", None, "mdi:microphone", None, None),
+    ("bluetooth_state", EntityCategory.DIAGNOSTIC, "mdi:bluetooth", SensorDeviceClass.ENUM, None),
     ("pad_version", EntityCategory.DIAGNOSTIC, "mdi:chip", None, None),
     # The clock already reads the room's light level for its own night mode; sharing the number costs nothing
     # and turns the clock into a light sensor for the rest of the house.
@@ -33,11 +34,16 @@ class HeliosSensor(HeliosEntity, SensorEntity):
         self._attr_translation_key = key
         self._attr_entity_category = category
         self._attr_icon = icon
-        if device_class is not None:
+        if device_class == SensorDeviceClass.ENUM:
+            self._attr_device_class = device_class
+            self._attr_options = ["waiting", "disabled", "unsupported", "permission", "location_off", "radio_off", "scanning", "busy", "retrying"]
+        elif device_class is not None:
             self._attr_device_class = device_class
             self._attr_native_unit_of_measurement = unit
             self._attr_state_class = SensorStateClass.MEASUREMENT  # gives it long-term statistics
 
     @property
     def native_value(self):
+        if self.key == "bluetooth_state" and self.value not in self._attr_options:
+            return None
         return self.value

@@ -85,6 +85,20 @@
       "app_version": {
         "name": "Wersja aplikacji"
       },
+      "bluetooth_state": {
+        "name": "Skaner Bluetooth",
+        "state": {
+          "waiting": "Oczekiwanie na Home Assistant",
+          "disabled": "Wyłączony",
+          "unsupported": "Brak BLE",
+          "permission": "Wymagany dostęp do lokalizacji",
+          "location_off": "Lokalizacja wyłączona",
+          "radio_off": "Bluetooth wyłączony",
+          "scanning": "Skanowanie",
+          "busy": "Nawiązywanie połączenia",
+          "retrying": "Ponawianie próby"
+        }
+      },
       "voice_state": {
         "name": "Stan głosu"
       },

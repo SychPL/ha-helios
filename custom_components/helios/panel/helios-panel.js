@@ -32,6 +32,9 @@ button:disabled{opacity:.5;cursor:default}
 .card.bad{border-color:var(--error-color,#db4437)}
 .card .t{font-size:12px;color:#a8a296;display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .v{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .iconOnly{display:grid;place-items:center;min-height:0;flex:1;--mdc-icon-size:44px}
+.card .iconOnly.active{color:var(--primary-color)}
+.card .trendLabel{font-size:11px;color:#c5beaf;display:flex;align-items:center;gap:4px;--mdc-icon-size:16px}
 .card .readings{display:flex;flex-direction:column;justify-content:center;gap:3px;flex:1;min-height:0}
 .card .reading{display:flex;align-items:center;gap:6px;min-width:0;line-height:1.2}
 .card .reading .label{font-size:12px;color:#a8a296;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -123,15 +126,22 @@ class HeliosPanel extends HTMLElement {
     try { return await this._hass.callWS({ type: 'lovelace/config', url_path: urlPath, force: true }); }
     catch (err) { if (!strict && err && err.code === 'config_not_found') return {}; throw err; } // strict: a copy of nothing is an error, not an empty layout
   }
-  async _loadDashboard() {
+  async _loadDashboard(preserveOnError = false) {
     const st = this.state;
-    st.sel = null; st.dirty = false; st.stale = false; st.errors = [];
+    const generation = this._loadGeneration = (this._loadGeneration || 0) + 1;
+    if (!preserveOnError) { st.sel = null; st.dirty = false; st.stale = false; st.errors = []; st.model = null; this._render(); }
     if (!st.dashboards.some((d) => d.url_path === st.urlPath)) { st.doc = null; st.model = null; st.notice = t('Brak pulpitu {path} w trybie storage.', { path: st.urlPath }); this._render(); return; }
     const urlPath = st.urlPath;
     let doc;
     try { doc = await this._fetch(urlPath); }
-    catch (err) { st.doc = null; st.model = null; st.notice = t('Nie udało się wczytać pulpitu: {error}', { error: errorText(err) }); this._render(); return; }
-    if (st.urlPath !== urlPath) return; // the user moved on to another dashboard while this one loaded
+    catch (err) {
+      if (generation !== this._loadGeneration) return;
+      if (!preserveOnError) { st.doc = null; st.model = null; }
+      st.notice = t('Nie udało się wczytać pulpitu: {error}', { error: errorText(err) });
+      this._render(); return;
+    }
+    if (generation !== this._loadGeneration || st.urlPath !== urlPath) return;
+    st.sel = null; st.dirty = false; st.stale = false; st.errors = [];
     st.doc = doc;
     const parsed = S.fromLovelace(st.doc);
     st.model = parsed.model; st.legacyVersion = parsed.legacyVersion; st.notice = parsed.notice;
@@ -169,16 +179,20 @@ class HeliosPanel extends HTMLElement {
       }
       const fresh = await this._fetch(urlPath);
       if (JSON.stringify(fresh.helios ?? null) !== st.baseline) {
-        st.doc = fresh; const parsed = S.fromLovelace(fresh); st.model = parsed.model; st.legacyVersion = parsed.legacyVersion;
-        st.baseline = JSON.stringify(fresh.helios ?? null); st.sel = null; st.dirty = false; st.stale = false; st.page = 0;
-        st.notice = t('Konfiguracja zmieniła się w międzyczasie - wczytano nową wersję, nanieś zmiany ponownie.');
+        st.dirty = true; st.stale = true;
+        st.notice = t('Nie zapisano zmian. Zachowano Twój szkic. Możesz go pobrać przed przeładowaniem pulpitu.');
         return;
       }
       const next = structuredClone(fresh); next.helios = S.toHelios(model);
       await this._hass.callWS({ type: 'lovelace/config/save', url_path: urlPath, config: next });
       const verify = await this._fetch(urlPath);
-      st.doc = verify; st.baseline = JSON.stringify(verify.helios ?? null); st.legacyVersion = null; st.dirty = false; st.stale = false;
-      st.notice = JSON.stringify(verify.helios) === JSON.stringify(next.helios) ? t('Zapisano - zegar odświeży się sam.') : t('Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.');
+      if (JSON.stringify(verify.helios) !== JSON.stringify(next.helios)) {
+        st.dirty = true; st.stale = true;
+        st.notice = t('Odczyt różni się od zapisu. Zachowano Twój szkic.');
+        return;
+      }
+      st.doc = verify; st.baseline = JSON.stringify(verify.helios); st.legacyVersion = null; st.dirty = false; st.stale = false;
+      st.notice = t('Zapisano - zegar odświeży się sam.');
     } catch (err) { st.notice = t('Zapis nie powiódł się: {error}', { error: errorText(err) }); }
     finally { st.saving = false; this._render(); }
   }
@@ -281,7 +295,30 @@ class HeliosPanel extends HTMLElement {
     if (!el) return;
     const act = el.dataset.act, st = this.state;
     if (st.saving) return; // a copy or a save in flight: the model it will replace must not take edits
-    if (act === 'reload') { this._loadDashboard(); return; }
+    if (act === 'refresh-bt') {
+      const current = this._clock();
+      this._hass.callWS({ type: 'helios/clocks' }).then(({ clocks }) => {
+        if (this._clock() !== current) return;
+        current.bluetooth = clocks.find((c) => c.entry_id === current.entry_id)?.bluetooth;
+        this._render();
+      }).catch((err) => { st.notice = errorText(err); this._render(); });
+      return;
+    }
+    if (act === 'download' && st.model) {
+      const file = new Blob([JSON.stringify({ helios: S.toHelios(st.model) }, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = st.urlPath + '.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      return;
+    }
+    if (act === 'reload') {
+      if (st.dirty && !window.confirm(t('Porzucić niezapisane zmiany?'))) return;
+      st.saving = true; this._render();
+      this._loadDashboard(true).finally(() => { st.saving = false; this._render(); });
+      return;
+    }
     if (act === 'save') { this._save(); return; }
     if (act === 'create') { this._createDashboard(); return; }
     if (act === 'clock') { this._onClockChange(el.dataset.id); return; }
@@ -328,12 +365,14 @@ class HeliosPanel extends HTMLElement {
     const known = st.dashboards.some((d) => d.url_path === st.urlPath), clock = this._clock(), sharing = this._sharing();
     const clocks = `<div class="tabs clocks">${st.clocks.map((c) => `<button class="${c.entry_id === st.clockId ? 'on' : ''}" data-act="clock" data-id="${esc(c.entry_id)}" ${st.saving ? 'disabled' : ''} title="${c.online ? t('połączony') : t('rozłączony')}"><span class="dot ${c.online ? 'online' : ''}"></span>${esc(c.name)}${c.area ? ` · ${esc(c.area)}` : ''} · v${esc(c.app_version || '?')}</button>`).join('')}</div>`;
     const where = clock ? `<div class="muted">Dashboard: ${esc(st.urlPath)}${sharing.length ? t(' · wspólny z: {names}', { names: sharing.map((c) => esc(c.name)).join(', ') }) : ''}${st.model ? t(' · wymaga Heliosa {version}', { version: S.requiredAppVersion(st.model) }) : ''}</div>` : '';
+    const bt = clock?.bluetooth ? `<div class="muted">Bluetooth · ${esc(S.bluetoothSummary(clock.bluetooth))} <button data-act="refresh-bt">${t('Odśwież Bluetooth')}</button></div>` : '';
     const bar = `${clocks}<div class="bar">
       ${known ? '' : `<button data-act="create">${t('Utwórz pulpit')}</button>`}
       ${clock && known && sharing.length ? `<button id="own" data-act="own" ${st.saving || st.dirty ? 'disabled' : ''} title="${st.dirty ? t('Najpierw zapisz albo przeładuj') : t('Kopia bieżącego dokumentu tylko dla tego zegara')}">${t('Własny dashboard')}</button>` : ''}
       <button data-act="reload" ${st.saving ? 'disabled' : ''}>${t('Przeładuj')}</button>
+      ${st.model ? `<button data-act="download" ${st.saving ? 'disabled' : ''}>${t('Pobierz układ')}</button>` : ''}
       <button class="primary" id="save" data-act="save" ${!st.model || st.saving || st.errors.length || (!st.dirty && st.legacyVersion == null) ? 'disabled' : ''}>${st.saving ? t('Zapisuję…') : t('Zapisz')}</button>
-      <span class="muted" id="dirty">${st.dirty ? t('Niezapisane zmiany') : ''}</span></div>${where}`;
+      <span class="muted" id="dirty">${st.dirty ? t('Niezapisane zmiany') : ''}</span></div>${where}${bt}`;
     const notices = [
       st.stale ? `<div class="notice warn">${t('Zmieniono poza edytorem - Przeładuj, aby zobaczyć aktualny układ.')}</div>` : '',
       st.notice ? `<div class="notice ${st.legacyVersion != null ? 'warn' : ''}">${esc(st.notice)}</div>` : '',
@@ -372,8 +411,12 @@ class HeliosPanel extends HTMLElement {
       const picture = i.type === 'image' && e && e.attributes.entity_picture; // HA's own signed proxy URL, the same picture the clock fetches
       const value = plan ? plan.value : energy ? energy.value : i.type === 'image' ? t('Brak danych') : i.type === 'day_plan' ? t('Wydarzenia i zadania na zegarze') : i.type === 'spotify' ? t('Otwórz') : i.type === 'assistant' ? (e && e.state !== 'idle' ? e.state : t('Rozmawiaj')) : i.type === 'clock' ? '12:00' : i.type === 'music' ? '—' : i.type === 'cover_group' ? 'A / B' : e ? `${e.state}${e.attributes.unit_of_measurement ? ' ' + e.attributes.unit_of_measurement : ''}` : (i.entity || '');
       const body = picture ? `<img class="img" src="${esc(picture)}" alt="">` : readings ? `<div class="readings">${readings.rows.map((r) => `<div class="reading"><span class="label" title="${esc(r.title)}">${esc(r.title)}</span><span class="value" title="${esc(r.value)}">${esc(r.value)}</span></div>`).join('')}</div>` : `<div class="v">${esc(value)}</div>${plan && plan.detail ? `<div class="t">${esc(plan.detail)}</div>` : ''}`;
+      const iconOnly = i.type === 'tile' && i.display === 'icon' && icon;
+      const content = iconOnly
+        ? `<div class="iconOnly ${e?.state === 'on' ? 'active' : ''}" title="${esc(title)} · ${esc(value)}"><ha-icon icon="${esc(icon)}"></ha-icon></div>`
+        : `<div class="t">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ''}<span>${esc(readings ? readings.title : energy ? energy.title : title)}</span></div>${body}${i.display === 'trend' ? '<div class="trendLabel"><ha-icon icon="mdi:chart-line"></ha-icon>24 h</div>' : ''}`;
       return `<div class="card ${i.id === st.sel ? 'on' : ''} ${bad.has(i.id) ? 'bad' : ''}" data-act="card" data-id="${esc(i.id)}" style="grid-column:${i.column} / span ${i.width};grid-row:${i.row} / span ${i.height}">
-        <div class="t">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ''}<span>${esc(readings ? readings.title : energy ? energy.title : title)}</span></div>${body}${i.visible_when ? `<div class="t">${t('warunkowy')}</div>` : ''}</div>`;
+        ${content}${i.visible_when ? `<div class="t">${t('warunkowy')}</div>` : ''}</div>`;
     });
     grid.innerHTML = cells.join('') + cards.join('');
   }

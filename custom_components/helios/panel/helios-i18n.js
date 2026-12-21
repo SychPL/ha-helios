@@ -4,6 +4,27 @@
 // Polish stays Polish, every other Home Assistant language falls back to English. Add a locale by adding a catalog.
 
 const EN = {
+  'Wygląd kafelka': 'Tile display',
+  'Nazwa i stan': 'Name and state',
+  'Tylko duża ikona': 'Large icon only',
+  'Wykres 24 h (sensor)': '24 h trend (sensor)',
+  'Nieznany sposób wyświetlania kafelka': 'Unknown tile display mode',
+  'Wykres wymaga stanu encji sensor bez atrybutu': 'A trend requires a sensor state without an attribute',
+  'oczekiwanie na HA': 'waiting for HA',
+  'wyłączony w HA': 'disabled in HA',
+  'brak obsługi BLE': 'BLE unavailable',
+  'nadaj dostęp do lokalizacji na zegarze': 'grant location permission on the clock',
+  'włącz lokalizację na zegarze': 'enable location on the clock',
+  'włącz Bluetooth na zegarze': 'enable Bluetooth on the clock',
+  'skanowanie': 'scanning',
+  'łączenie': 'connecting',
+  'ponawianie': 'retrying',
+  'skaner zarejestrowany': 'scanner registered',
+  'skaner niedostępny w HA': 'scanner unavailable in HA',
+  'pakiety: {count}': 'packets: {count}',
+  'ostatni {age} s temu': 'last seen {age} s ago',
+  'połączenia: {used}/{slots}': 'connections: {used}/{slots}',
+  'Odśwież Bluetooth': 'Refresh Bluetooth',
   // card types
   'Zegar': 'Clock',
   'Obraz (image, camera)': 'Picture (image, camera)',
@@ -181,10 +202,11 @@ const EN = {
   'Nie zapisano: układ wymaga Heliosa {version}. Zaktualizuj zegary korzystające z tego pulpitu: {clocks}.':
     'Not saved: the layout requires Helios {version}. Update the clocks using this dashboard: {clocks}.',
   'wersja nieznana': 'unknown version',
-  'Konfiguracja zmieniła się w międzyczasie - wczytano nową wersję, nanieś zmiany ponownie.':
-    'The configuration changed in the meantime - the new version was loaded, please make your changes again.',
+  'Nie zapisano zmian. Zachowano Twój szkic. Możesz go pobrać przed przeładowaniem pulpitu.':
+    'Changes were not saved. Your draft is still here. Download it before reloading the dashboard.',
+  'Pobierz układ': 'Download layout',
   'Zapisano - zegar odświeży się sam.': 'Saved - the clock will refresh by itself.',
-  'Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.': 'Saved, but what was read back differs from what was saved - check the raw configuration editor.',
+  'Odczyt różni się od zapisu. Zachowano Twój szkic.': 'The saved layout differs from your changes. Your draft is still here.',
   'Zapis nie powiódł się: {error}': 'Save failed: {error}',
   'Nazwa strony': 'Page name',
   'Kliknij dwukrotnie, aby zmienić nazwę': 'Double-click to rename',

@@ -16,8 +16,8 @@ async def paired(hass):
     return entry, token
 
 
-async def connect(ws, protocol=2, msg_id=1):
-    await ws.send_json({"id": msg_id, "type": "helios/connect", "protocol": protocol, "installation_id": INSTALLATION, "app_version": "0.9.0", "version_code": 28})
+async def connect(ws, protocol=2, msg_id=1, capabilities=()):
+    await ws.send_json({"id": msg_id, "type": "helios/connect", "protocol": protocol, "installation_id": INSTALLATION, "app_version": "0.9.0", "version_code": 28, "capabilities": list(capabilities)})
     result = await ws.receive_json()
     events = []
     if result["success"]:
@@ -247,3 +247,57 @@ async def test_a_clock_without_music_while_ma_runs_is_a_repairs_issue(hass, hass
     result, _ = await connect(ws2)
     assert result["success"]
     assert ir.async_get(hass).async_get_issue(DOMAIN, f"no_music_{entry.entry_id}") is None
+
+
+async def test_manual_music_edit_reaches_a_connected_clock_without_pairing(hass, hass_ws_client):
+    entry, token = await paired(hass)
+    ws = await hass_ws_client(hass, access_token=token)
+    await connect(ws)
+    for address, credential in (("music", "first"), ("new", "replacement"), ("new", "")):
+        hass.config_entries.async_update_entry(entry, options={"music_token": credential, "music_url": f"http://{address}:8095"})
+        await hass.async_block_till_done()
+        expected = {"url": f"http://{address}:8095", "token": credential, "sendspin_url": f"ws://{address}:8927/sendspin"} if credential else None
+        assert (await until_connection(ws))["music_assistant"] == expected
+        if credential:
+            assert entry.data["music_assistant"]["manual"]
+            assert entry.data["music_assistant"]["token"] == credential
+            # A data write schedules the entry listener once more.
+            assert (await until_connection(ws))["music_assistant"] == expected
+        else:
+            assert entry.data["music_assistant"] is None
+
+
+async def test_pending_manual_edit_never_sends_previous_token_to_new_host(hass):
+    data = {"music_assistant": {"url": "http://old", "token": "old-token", "manual": True}}
+    assert identity.connection_payload(hass, data, {"music_url": "http://new", "music_token": "new-token"})["music_assistant"] is None
+    assert identity.connection_payload(hass, data, {})["music_assistant"] is None
+
+
+async def test_play_media_service_and_capability_change_over_the_device_channel(hass, hass_ws_client):
+    import asyncio
+    from homeassistant.components.media_player import MediaPlayerEntityFeature
+
+    _, token = await paired(hass)
+    ws = await hass_ws_client(hass, access_token=token)
+    await connect(ws, capabilities=["music", "play_media"])
+    await ws.send_json({"id": 2, "type": "helios/state", "state": {"volume_percent": 30, "music_state": "none"}})
+    assert (await ws.receive_json())["success"]
+    await hass.async_block_till_done()
+    speaker = hass.states.async_all("media_player")[0]
+    assert speaker.attributes["supported_features"] & MediaPlayerEntityFeature.PLAY_MEDIA
+    url = "https://audio.example.org/radio"
+    data = {"entity_id": speaker.entity_id, "media_content_type": "music", "media_content_id": url}
+    request = asyncio.create_task(hass.services.async_call("media_player", "play_media", data, blocking=True))
+    async with asyncio.timeout(4):
+        command = (await ws.receive_json())["event"]
+        assert command["command"] == "music.play_media"
+        assert command["args"] == {"url": url}
+        await ws.send_json({"id": 3, "type": "helios/result", "request_id": command["request_id"], "status": "ok"})
+        assert (await ws.receive_json())["success"]
+        await request
+    legacy = await hass_ws_client(hass, access_token=token)
+    await connect(legacy, capabilities=["music"])
+    await legacy.send_json({"id": 4, "type": "helios/state", "state": {"volume_percent": 30, "music_state": "none"}})
+    assert (await legacy.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert not hass.states.get(speaker.entity_id).attributes["supported_features"] & MediaPlayerEntityFeature.PLAY_MEDIA

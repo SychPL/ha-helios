@@ -134,6 +134,14 @@ async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         coordinator.send_appearance()
         if coordinator.bluetooth is not None:
             coordinator.bluetooth.sync()
+        access = tuple(entry.options.get(key) or "" for key in identity.MUSIC_ACCESS_KEYS)
+        if access != coordinator.music_access:
+            coordinator.music_access = access
+            await websocket.async_refresh_music(hass, entry, force=True)
+            if coordinator.music_access != access or hass.data[DOMAIN]["entries"].get(entry.entry_id) is not coordinator:
+                return
+            device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, coordinator.installation_id), entry.entry_id)
+            websocket.update_music_issue(hass, entry, entry.data.get("music_assistant"), device)
         coordinator.send_connection(identity.connection_payload(hass, dict(entry.data), dict(entry.options)))
 
 

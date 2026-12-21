@@ -85,6 +85,20 @@
       "app_version": {
         "name": "App version"
       },
+      "bluetooth_state": {
+        "name": "Bluetooth scanner",
+        "state": {
+          "waiting": "Waiting for Home Assistant",
+          "disabled": "Disabled",
+          "unsupported": "BLE unavailable",
+          "permission": "Location permission required",
+          "location_off": "Location is off",
+          "radio_off": "Bluetooth is off",
+          "scanning": "Scanning",
+          "busy": "Connecting",
+          "retrying": "Retrying"
+        }
+      },
       "voice_state": {
         "name": "Voice state"
       },

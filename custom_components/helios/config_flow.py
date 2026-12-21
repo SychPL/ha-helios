@@ -27,7 +27,7 @@ from homeassistant.helpers.selector import (
 
 from . import appearance as ap
 from . import websocket
-from .const import DOMAIN, PAIRING_TTL_SECONDS, PairingRegistry, new_domain_data
+from .const import DOMAIN, PAIRING_TTL_SECONDS, PairingRegistry, new_domain_data, valid_endpoint
 from .http import async_register_views
 
 
@@ -134,11 +134,11 @@ class HeliosOptionsFlow(OptionsFlow):
             if int(user_input.get("dark_exit", 0)) <= int(user_input.get("dark_enter", 0)):
                 errors["dark_exit"] = "dark_exit_too_low"  # the gap between the two is the hysteresis
             music = (user_input.get("music_url") or "").strip()
-            if music and not music.startswith(("http://", "https://")):
+            if music and not valid_endpoint(music):
                 errors["music_url"] = "invalid_url"
             sendspin = (user_input.get("sendspin_url") or "").strip()
             diagnostics = (user_input.get("diagnostics_url") or "").strip()
-            if sendspin and not sendspin.startswith(("ws://", "wss://")):
+            if sendspin and not valid_endpoint(sendspin, ("ws", "wss"), query=True):
                 errors["sendspin_url"] = "invalid_url"
             if diagnostics and not diagnostics.startswith(("http://", "https://")):
                 errors["diagnostics_url"] = "invalid_url"

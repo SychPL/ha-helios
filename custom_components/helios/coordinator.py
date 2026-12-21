@@ -32,6 +32,7 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=None, config_entry=entry)  # explicit: HA 2026.x refuses the ContextVar fallback
         self.entry = entry
+        self.music_access = (entry.options.get("music_token") or "", entry.options.get("music_url") or "")
         self.installation_id: str = entry.data["installation_id"]
         self.connection = None
         self.sub_id: int | None = None

@@ -534,3 +534,27 @@ test('alerts: blink per source mirrors the clock (SPEC 0.20 pkt 4b)', () => {
   const wire = item('uwagi', 'alerts', 1, 1, 2, 1, { sources: [{ title: 'Garaż', entity: 'sensor.g', when: { entity: 'binary_sensor.g', state: 'on' }, blink: true }, { title: 'B', entity: 'sensor.b', when: { entity: 'binary_sensor.b', state: 'on' } }] });
   assert.deepEqual(S.fromForm('alerts', S.toForm(wire)), wire, 'blink kept when on, not added when off');
 });
+
+test('large icon and history preserve tile actions and require compatible displays', () => {
+  const tile = S.emptyItem('tile', { column: 1, row: 1 }, [], 'light.test');
+  const model = { pages: [{ id: 'main', items: [tile] }] };
+  const old = S.requiredAppVersion(model);
+  const normal = S.fromForm('tile', S.toForm(tile));
+  assert.equal('display' in normal, false);
+  tile.display = 'icon';
+  assert.equal(S.requiredAppVersion(model), '0.24.0');
+  assert.equal(S.fromForm('tile', S.toForm(tile)).display, 'icon');
+  assert.deepEqual(S.validate(model), []);
+  tile.display = 'trend';
+  assert.ok(S.validate(model).some(e => e.msg.includes('sensor')));
+  tile.entity = 'sensor.test';
+  assert.deepEqual(S.validate(model), []);
+  tile.attribute = 'foo';
+  assert.ok(S.validate(model).length);
+  delete tile.attribute;
+  tile.display = null;
+  assert.ok(S.validate(model).length);
+  delete tile.display;
+  assert.equal(S.requiredAppVersion(model), old);
+  assert.equal(S.requiredAppVersion({ pages: [{ items: [{ type: 'alerts', empty: { type: 'tile', display: 'icon' } }] }] }), '0.24.0');
+});

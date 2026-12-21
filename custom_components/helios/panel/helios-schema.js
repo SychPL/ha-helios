@@ -4,6 +4,22 @@
 
 import { t, tc, localized, locale, decimal, language } from './helios-i18n.js';
 
+/** Snapshot on demand. No Bluetooth addresses or payloads are passed to this panel. */
+export function bluetoothSummary(bt) {
+  if (!bt) return '';
+  const labels = {
+    waiting: t('oczekiwanie na HA'), disabled: t('wyłączony w HA'), unsupported: t('brak obsługi BLE'),
+    permission: t('nadaj dostęp do lokalizacji na zegarze'), location_off: t('włącz lokalizację na zegarze'),
+    radio_off: t('włącz Bluetooth na zegarze'), scanning: t('skanowanie'), busy: t('łączenie'), retrying: t('ponawianie'),
+  };
+  if (!bt.active) return bt.state === 'disabled' ? labels.disabled : t('skaner niedostępny w HA');
+  const state = Object.hasOwn(labels, bt.state) ? labels[bt.state] : t('skaner zarejestrowany');
+  const parts = [state, t('pakiety: {count}', { count: bt.packets })];
+  if (bt.last_packet_seconds != null) parts.push(t('ostatni {age} s temu', { age: bt.last_packet_seconds }));
+  parts.push(t('połączenia: {used}/{slots}', { used: bt.in_use, slots: bt.slots }));
+  return parts.join(' · ');
+}
+
 export const VERSION = 6;
 export const COLUMNS = 4, ROWS = 3, MAX_ITEMS = 12, MAX_PAGES = 8, MAX_BYTES = 65536;
 export const ID_RE = /^[a-z0-9_-]{1,40}$/, ENTITY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/, ATTRIBUTE_RE = /^[a-z0-9_]{1,64}$/, MDI_RE = /^mdi:[a-z0-9-]{1,40}$/;
@@ -13,7 +29,7 @@ export const LEGACY_ICONS = ['information', 'weather-rainy', 'lightbulb', 'windo
 export const TYPES = {
   clock: { get label() { return t('Zegar'); }, fields: [], entityDomain: null },
   weather: { get label() { return t('Pogoda'); }, fields: ['entity', 'temperature_entity', 'forecast_entity', 'forecast_when'], entityDomain: 'weather' },
-  tile: { get label() { return t('Kafelek (dowolna encja)'); }, fields: ['entity', 'icon', 'attribute', 'tap_action', 'confirmation'], entityDomain: '' },
+  tile: { get label() { return t('Kafelek (dowolna encja)'); }, fields: ['entity', 'icon', 'attribute', 'display', 'tap_action', 'confirmation'], entityDomain: '' },
   entities: { get label() { return t('Odczyty (1–3 encje)'); }, fields: ['entries', 'icon'], entityDomain: null },
   music: { get label() { return t('Muzyka'); }, fields: ['icon'], entityDomain: null, singleton: true },
   spotify: { label: 'Spotify', fields: ['icon'], entityDomain: null },
@@ -47,6 +63,7 @@ export function requiredAppVersion(model) {
   const raise = (version) => { if (compareVersions(version, required) > 0) required = version; };
   for (const page of model?.pages || []) for (const item of page.items || []) {
     raise(CARD_MIN_APP[item.type] || '0.12.0');
+    if ((item.type === 'tile' && item.display) || (item.type === 'alerts' && item.empty?.display)) raise('0.24.0');
     if (item.type === 'weather' && item.forecast_entity) raise('0.13.0');
     if (item.type === 'alerts') {
       for (const source of item.sources || []) {
@@ -237,6 +254,8 @@ export function validate(model) {
       let intent = null;
       if (i.type === 'tile') {
         const domain = domainOf(i.entity);
+        if ('display' in i && !['icon', 'trend'].includes(i.display)) e(t('Nieznany sposób wyświetlania kafelka'));
+        if (i.display === 'trend' && (domain !== 'sensor' || 'attribute' in i)) e(t('Wykres wymaga stanu encji sensor bez atrybutu'));
         intent = i.tap_action ? i.tap_action.action : defaultIntent(domain);
         if (i.tap_action && (typeof i.tap_action !== 'object' || Object.keys(i.tap_action).some((k) => k !== 'action'))) e(t('Nieznane pole tap_action'));
         if (!allowedIntents(domain).includes(intent)) e(t('Encja {entity} nie obsługuje akcji {intent}', { entity: i.entity, intent }));
@@ -422,6 +441,7 @@ export function toForm(item) {
   if (item.visible_when) { f.visible_entity = item.visible_when.entity; f.visible_state = item.visible_when.state; }
   if (item.forecast_when) { f.forecast_when_entity = item.forecast_when.entity; f.forecast_when_state = item.forecast_when.state; }
   if (item.confirmation) { f.confirm_enabled = item.confirmation.enabled; if (item.confirmation.text) f.confirm_text = item.confirmation.text; }
+  if (item.type === 'tile') f.display = item.display ?? 'state';
   if (item.type === 'tile') f.action = item.tap_action ? item.tap_action.action : defaultIntent(domainOf(item.entity));
   if (item.type === 'entities' && item.entries !== undefined) f.entries = clone(item.entries);
   if (item.type === 'alerts') { f.sources = (Array.isArray(item.sources) ? item.sources : []).map(sourceToForm); delete f.empty; if (item.empty !== undefined) f.empty_card = clone(item.empty); }
@@ -435,6 +455,7 @@ export function fromForm(type, data) {
   for (const k of ['entity', 'load_entity', 'battery_entity', 'temperature_entity', 'forecast_entity', 'attribute', 'off_entity', 'calendar_entity', 'todo_entity', 'icon']) if (def.fields.includes(k) && text(k)) item[k] = text(k);
   if (def.fields.includes('forecast_when') && (text('forecast_when_entity') || text('forecast_when_state'))) item.forecast_when = { entity: text('forecast_when_entity') || '', state: text('forecast_when_state') || '' };
   if (text('visible_entity') || text('visible_state')) item.visible_when = { entity: text('visible_entity') || '', state: text('visible_state') || '' };
+  if (type === 'tile' && data.display && data.display !== 'state') item.display = data.display;
   if (type === 'tile') { const action = data.action || defaultIntent(domainOf(item.entity)); if (action !== defaultIntent(domainOf(item.entity)) || data.action === 'none') item.tap_action = { action }; }
   else if (def.action && data.tap_action_set) item.tap_action = { action: def.action };
   if (def.fields.includes('confirmation') && typeof data.confirm_enabled === 'boolean') { item.confirmation = { enabled: data.confirm_enabled }; if (text('confirm_text')) item.confirmation.text = text('confirm_text'); }
@@ -478,6 +499,10 @@ export function schemaFor(type, item, legacyVersion) {
   if (def.fields.includes('icon')) s.push(def.legacy || type === 'music' || type === 'cover_group'
     ? { name: 'icon', selector: { select: { mode: 'dropdown', options: LEGACY_ICONS.map((v) => ({ value: v, label: v })) } } }
     : { name: 'icon', selector: { icon: {} } });
+  if (type === 'tile') s.push({ name: 'display', selector: { select: { mode: 'dropdown', options: [
+    { value: 'state', label: t('Nazwa i stan') }, { value: 'icon', label: t('Tylko duża ikona') },
+    { value: 'trend', label: t('Wykres 24 h (sensor)') },
+  ] } } });
   if (type === 'tile') s.push({ name: 'action', selector: { select: { mode: 'dropdown', options: allowedIntents(domainOf(item.entity)).map((v) => ({ value: v, label: INTENT_LABEL[v] })) } } });
   if (def.fields.includes('confirmation')) { s.push({ name: 'confirm_enabled', selector: { boolean: {} } }); s.push({ name: 'confirm_text', selector: { text: {} } }); }
   if (type === 'entities') {
@@ -508,7 +533,7 @@ export function schemaFor(type, item, legacyVersion) {
   s.push({ name: 'visible_state', selector: { text: {} } });
   return s;
 }
-export const LABELS = localized({ sources: 'Ostrzeżenia', empty_card: () => t('Karta w tym miejscu, gdy brak uwag (YAML bez id i pozycji; typy: {types}; puste = "Brak uwag")', { types: EMPTY_TYPES.join(', ') }), load_entity: 'Zużycie domu (sensor)', battery_entity: 'Bateria w % (opcjonalnie)', calendar_entity: 'Kalendarz', refresh: 'Odświeżanie co (tylko camera, 5-3600 s, puste = 10 s)', todo_entity: 'Lista zadań (opcjonalnie)', id: 'Identyfikator', title: 'Tytuł', column: 'Kolumna', row: 'Wiersz', width: 'Szerokość', height: 'Wysokość', entity: 'Encja', temperature_entity: 'Czujnik temperatury', forecast_entity: 'Prognoza na jutro (sensor)', forecast_when_entity: 'Tryb prognozy: encja', forecast_when_state: 'Tryb prognozy: stan', attribute: 'Atrybut zamiast stanu', off_entity: 'Światła do zgaszenia (light)', icon: 'Ikona', action: 'Dotknięcie', confirm_enabled: 'Pytaj przed wykonaniem', confirm_text: 'Treść pytania', cover1_entity: 'Roleta A: encja', cover1_title: 'Roleta A: nazwa', cover2_entity: 'Roleta B: encja', cover2_title: 'Roleta B: nazwa', visible_entity: 'Widoczny, gdy encja', visible_state: 'ma stan' });
+export const LABELS = localized({ sources: 'Ostrzeżenia', empty_card: () => t('Karta w tym miejscu, gdy brak uwag (YAML bez id i pozycji; typy: {types}; puste = "Brak uwag")', { types: EMPTY_TYPES.join(', ') }), load_entity: 'Zużycie domu (sensor)', battery_entity: 'Bateria w % (opcjonalnie)', calendar_entity: 'Kalendarz', refresh: 'Odświeżanie co (tylko camera, 5-3600 s, puste = 10 s)', todo_entity: 'Lista zadań (opcjonalnie)', id: 'Identyfikator', title: 'Tytuł', column: 'Kolumna', row: 'Wiersz', width: 'Szerokość', height: 'Wysokość', entity: 'Encja', temperature_entity: 'Czujnik temperatury', forecast_entity: 'Prognoza na jutro (sensor)', forecast_when_entity: 'Tryb prognozy: encja', forecast_when_state: 'Tryb prognozy: stan', attribute: 'Atrybut zamiast stanu', display: 'Wygląd kafelka', off_entity: 'Światła do zgaszenia (light)', icon: 'Ikona', action: 'Dotknięcie', confirm_enabled: 'Pytaj przed wykonaniem', confirm_text: 'Treść pytania', cover1_entity: 'Roleta A: encja', cover1_title: 'Roleta A: nazwa', cover2_entity: 'Roleta B: encja', cover2_title: 'Roleta B: nazwa', visible_entity: 'Widoczny, gdy encja', visible_state: 'ma stan' });
 
 /** Read the active execution detail only; future charge/export plans are separate data. */
 export function predbatPreview(item, states) {
