@@ -93,7 +93,7 @@ class HeliosPanel extends HTMLElement {
   async _loadClocks() {
     const st = this.state;
     try { st.clocks = (await this._hass.callWS({ type: 'helios/clocks' })).clocks; }
-    catch (err) { st.clocks = []; st.notice = t('Nie udało się pobrać listy zegarów: {error}', { error: err.message || err.code || err }); }
+    catch (err) { st.clocks = []; st.notice = t('Nie udało się pobrać listy zegarów: {error}', { error: errorText(err) }); }
     const clock = st.clocks.find((c) => c.entry_id === st.clockId) || st.clocks[0];
     if (clock) { st.clockId = clock.entry_id; st.urlPath = clock.dashboard_path; }
   }
@@ -116,7 +116,7 @@ class HeliosPanel extends HTMLElement {
       if (!st.dashboards.some((d) => d.url_path === urlPath)) st.dashboards.push({ url_path: urlPath, title: `Helios - ${clock.name}`, mode: 'storage' });
       await this._loadDashboard();
       st.notice = st.model ? t('{name} ma teraz własny dashboard {path} - zegar przełączy się sam.', { name: clock.name, path: urlPath }) : t('{name} przełączony na {path}, ale nie udało się go wczytać - użyj Przeładuj.', { name: clock.name, path: urlPath });
-    } catch (err) { st.notice = t('Nie udało się utworzyć własnego dashboardu: {error}', { error: err.message || err.code || err }); }
+    } catch (err) { st.notice = t('Nie udało się utworzyć własnego dashboardu: {error}', { error: errorText(err) }); }
     finally { st.saving = false; this._render(); }
   }
   async _fetch(urlPath, strict = false) {
@@ -130,7 +130,7 @@ class HeliosPanel extends HTMLElement {
     const urlPath = st.urlPath;
     let doc;
     try { doc = await this._fetch(urlPath); }
-    catch (err) { st.doc = null; st.model = null; st.notice = t('Nie udało się wczytać pulpitu: {error}', { error: err.message || err.code || err }); this._render(); return; }
+    catch (err) { st.doc = null; st.model = null; st.notice = t('Nie udało się wczytać pulpitu: {error}', { error: errorText(err) }); this._render(); return; }
     if (st.urlPath !== urlPath) return; // the user moved on to another dashboard while this one loaded
     st.doc = doc;
     const parsed = S.fromLovelace(st.doc);
@@ -147,7 +147,7 @@ class HeliosPanel extends HTMLElement {
       await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: st.urlPath, title: 'Helios', icon: 'mdi:clock-digital', show_in_sidebar: false, require_admin: true, mode: 'storage' });
       st.dashboards = (await this._hass.callWS({ type: 'lovelace/dashboards/list' })).filter((d) => d.mode === 'storage');
       await this._loadDashboard();
-    } catch (err) { st.notice = t('Nie udało się utworzyć pulpitu: {error}', { error: err.message || err.code || err }); this._render(); }
+    } catch (err) { st.notice = t('Nie udało się utworzyć pulpitu: {error}', { error: errorText(err) }); this._render(); }
   }
   async _save() {
     const st = this.state;
@@ -179,7 +179,7 @@ class HeliosPanel extends HTMLElement {
       const verify = await this._fetch(urlPath);
       st.doc = verify; st.baseline = JSON.stringify(verify.helios ?? null); st.legacyVersion = null; st.dirty = false; st.stale = false;
       st.notice = JSON.stringify(verify.helios) === JSON.stringify(next.helios) ? t('Zapisano - zegar odświeży się sam.') : t('Zapisano, ale odczyt różni się od zapisu - sprawdź edytor tekstowy.');
-    } catch (err) { st.notice = t('Zapis nie powiódł się: {error}', { error: err.message || err.code || err }); }
+    } catch (err) { st.notice = t('Zapis nie powiódł się: {error}', { error: errorText(err) }); }
     finally { st.saving = false; this._render(); }
   }
 
@@ -395,6 +395,14 @@ class HeliosPanel extends HTMLElement {
 
 /** An untitled page's tab shows its id, capitalised for display only ("main" -> "Main"); the stored id is unchanged. */
 function pageLabel(id) { const s = String(id ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : s; }
+
+/** A failed call's reason. A dropped connection (e.g. an HA restart) rejects with the whole result message,
+ * {type, success, error: {code, message}}, which would otherwise show as "[object Object]". */
+function errorText(err) {
+  const e = err && typeof err === 'object' && err.error && typeof err.error === 'object' ? err.error : err;
+  if (e && typeof e === 'object') return e.message || e.code || JSON.stringify(e);
+  return String(e);
+}
 
 /** ha-form is a lazy chunk: it exists only after some HA editor loaded it. Card helpers force that load; a timeout falls back to plain inputs. */
 async function ensureHaForm() {
