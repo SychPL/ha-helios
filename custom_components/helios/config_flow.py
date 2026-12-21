@@ -27,7 +27,7 @@ from homeassistant.helpers.selector import (
 
 from . import appearance as ap
 from . import websocket
-from .const import DOMAIN, PAIRING_TTL_SECONDS, PairingRegistry, new_domain_data
+from .const import DOMAIN, PAIRING_TTL_SECONDS, PairingRegistry, new_domain_data, valid_endpoint
 from .http import async_register_views
 
 
@@ -133,21 +133,20 @@ class HeliosOptionsFlow(OptionsFlow):
             self._draft = user_input
             if int(user_input.get("dark_exit", 0)) <= int(user_input.get("dark_enter", 0)):
                 errors["dark_exit"] = "dark_exit_too_low"  # the gap between the two is the hysteresis
-            if user_input["background"] == "upload":
-                return await self.async_step_upload()
             music = (user_input.get("music_url") or "").strip()
-            if music and not music.startswith(("http://", "https://")):
+            if music and not valid_endpoint(music):
                 errors["music_url"] = "invalid_url"
             sendspin = (user_input.get("sendspin_url") or "").strip()
             diagnostics = (user_input.get("diagnostics_url") or "").strip()
-            if sendspin and not sendspin.startswith(("ws://", "wss://")):
+            if sendspin and not valid_endpoint(sendspin, ("ws", "wss"), query=True):
                 errors["sendspin_url"] = "invalid_url"
             if diagnostics and not diagnostics.startswith(("http://", "https://")):
                 errors["diagnostics_url"] = "invalid_url"
             if user_input["background"] == "keep" and not self._has_image():
                 errors["background"] = "no_image"
             elif not errors:
-                return await self._save(None)
+                # the upload step saves the whole draft, so it may only start once every other field is valid
+                return await (self.async_step_upload() if user_input["background"] == "upload" else self._save(None))
         has_image = self._has_image()
         choices = ["solid"] + (["keep"] if has_image else []) + ["upload"]
         default_background = "keep" if background["type"] == "image" and has_image else "solid"
@@ -174,6 +173,7 @@ class HeliosOptionsFlow(OptionsFlow):
                 vol.Optional("music_url", default=self.config_entry.options.get("music_url", "")): str,  # SPEC 0.10 pkt 6.1: empty = the address Music Assistant reports
                 vol.Optional("sendspin_url", default=self.config_entry.options.get("sendspin_url", "")): str,  # SPEC 0.10 pkt 6.2: empty = derived from the MA url
                 vol.Optional("diagnostics_url", default=self.config_entry.options.get("diagnostics_url", "")): str,  # empty = no diagnostics sink
+                vol.Required("bluetooth_proxy", default=self.config_entry.options.get("bluetooth_proxy", True)): bool,  # SPEC 0.23: the clock as a Bluetooth adapter for HA
                 # SPEC 0.14: off = never, dark = only a dark room (the 0.13 behaviour), always = after any quiet spell
                 vol.Required("screensaver_mode", default=saver["mode"]): SelectSelector(
                     SelectSelectorConfig(options=list(ap.SCREENSAVER_MODES), mode=SelectSelectorMode.DROPDOWN, translation_key="screensaver_mode")
@@ -233,6 +233,7 @@ class HeliosOptionsFlow(OptionsFlow):
             options["music_url"] = (draft.get("music_url") or "").strip()
             options["sendspin_url"] = (draft.get("sendspin_url") or "").strip()
             options["diagnostics_url"] = (draft.get("diagnostics_url") or "").strip()
+            options["bluetooth_proxy"] = bool(draft.get("bluetooth_proxy", options.get("bluetooth_proxy", True)))
             solid = draft.get("background", "solid") == "solid"
             if solid:
                 background = {"type": "solid"}

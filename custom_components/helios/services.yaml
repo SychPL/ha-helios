@@ -1,0 +1,43 @@
+show_banner:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: helios
+    title:
+      required: true
+      example: "Someone at the door"
+      selector:
+        text:
+    message:
+      example: "Front camera"
+      selector:
+        text:
+    image_entity:
+      selector:
+        entity:
+          domain:
+            - image
+            - camera
+    duration:
+      default: 60
+      selector:
+        number:
+          min: 5
+          max: 3600
+          step: 1
+          unit_of_measurement: s
+          mode: box
+    blink:
+      default: false
+      selector:
+        boolean:
+    sound:
+      default: false
+      selector:
+        boolean:
+    wake_screen:
+      default: true
+      selector:
+        boolean:

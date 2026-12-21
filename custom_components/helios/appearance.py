@@ -172,8 +172,7 @@ def prepare_image(path: str | os.PathLike) -> bytes:
     except OSError as err:
         raise ValueError("corrupt_image") from err
     # a fresh image built from pixels: no EXIF, no GPS, no ICC from the original
-    clean = Image.new("RGB", rgb.size)
-    clean.putdata(list(rgb.getdata()))
+    clean = Image.frombytes("RGB", rgb.size, rgb.tobytes())
     clean.thumbnail(BOUNDS, Image.LANCZOS)
     for quality in (85, 80, 75, 70, 65, 60):
         out = io.BytesIO()

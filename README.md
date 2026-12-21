@@ -11,7 +11,10 @@ No pip dependencies, push only (`iot_class: local_push`).
 ## Version compatibility
 
 Starting with 0.21, `ha-helios` and the clock app share the same major and
-minor number for a feature release: `ha-helios` 0.21.x and Helios 0.21.x.
+minor number for a feature release. Update this integration to 0.24.x in
+HACS and restart HA before installing
+[Helios 0.24.x](https://github.com/SychPL/helios/releases/tag/v0.24.0) over the existing app.
+Pairing is preserved.
 Patch numbers can differ. The dashboard editor shows each paired clock's app
 version and the minimum version needed by the cards on the dashboard. It
 refuses to save when a clock using that dashboard is too old or its version
@@ -30,7 +33,8 @@ the actual cards. The device WebSocket protocol is versioned separately.
 | `binary_sensor` Phone charging | Qi charging listener; unavailable without a dock |
 | `light` Dock lamp | on/off read from the OEM service, brightness 1-10 |
 | `number` Device volume | `STREAM_MUSIC` 0-100 %, polled every 3 s |
-| `media_player` Clock speaker | the same device volume as a player (`volume_set` / `volume_step` only), so Assist understands "louder" in the clock's area; music itself is a separate Music Assistant player |
+| `media_player` Clock speaker | volume, playback controls and direct audio playback on 0.24+ |
+| `sensor` Bluetooth state | the clock's BLE scanner status |
 
 The device carries the clock's stable installation id, so the area you assign in
 Home Assistant becomes the room context of every voice command (the `device_id`
@@ -72,18 +76,16 @@ means before you install it.
   moments earlier and that is valid for five minutes. Five wrong codes from one
   address block that address for five minutes. Error responses are uniform and
   reveal nothing; neither the code nor the token is ever logged.
-- **What the clock can do with it.** The device channel accepts connections from
-  that user only, and the command allowlist is closed: `lamp.turn_on`,
-  `lamp.turn_off`, `lamp.set_brightness`, `audio.set_device_volume`. Home
-  Assistant waits up to 10 s for a confirmation and never retries.
+- **Device commands.** Only that user can open the clock's device channel.
+  The [protocol](docs/PROTOCOL.md) lists the supported lamp, audio, banner
+  and Bluetooth commands. HA never retries a timed-out command.
 - **Removal cleans up.** Deleting the config entry deletes the clock's user, its
   Music Assistant token and its stored background image. The clock notices,
   stops reconnecting and asks to be paired again.
 - **Music Assistant credentials.** The integration reads the address and token
   of the core `music_assistant` config entry in order to mint a separate token
-  for the clock (it shows up in Music Assistant's own token list). This is a
-  deliberate cross-integration read of another entry's data; if you would rather
-  it did not, leave Music Assistant out and the clock simply runs without music.
+  for the clock (it shows up in Music Assistant's own token list).
+  Direct playback from the HA Media browser works without Music Assistant.
   When Music Assistant runs as an add-on it refuses to mint a usable token at
   all, and you paste one yourself in the options - see below.
 
@@ -103,10 +105,80 @@ described in **[docs/PROTOCOL.md](docs/PROTOCOL.md)**.
   and Music Assistant refuses such tokens on its LAN web server. Paste a token
   once in Settings -> Devices and services -> Helios -> Configure -> *Music
   Assistant token for the clock*. It is stored as given, never verified, never
-  revoked, and changing it refreshes music on the clock's next connect.
+  revoked, and changing it refreshes the connected clock immediately.
+  A manual token is supported. If the library is empty, check the separate
+  Music Assistant and Sendspin addresses from the clock's network.
   A clock paired later takes the token already pasted for another clock, so it
   plays music from the start. A clock left without music while Music Assistant
   runs shows up in Settings -> Repairs.
+
+## Playing audio
+
+Use **Clock speaker** in HA's Media browser or Radio Browser. Music Assistant
+is optional. For an automation, replace the example entity with the speaker
+on your clock and put `chime.mp3` in HA's local media directory.
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.studio_clock_speaker
+data:
+  media_content_id: media-source://media_source/local/chime.mp3
+  media_content_type: music
+```
+
+You can also supply a direct HTTP(S) audio URL as `media_content_id`. The
+clock must be able to reach it, including HA's configured media address for
+local files. Use a stream supported by Android 10. A station's web page
+won't play. HA prepares the URL. Helios omits it from the speaker state
+and sends no HA bearer token to the stream. A signed URL grants temporary
+access to the file, so keep it out of logs and shared automation examples.
+
+The speaker reports buffering, playback and pause. Stop cancels a pending
+load. Preparation times out after 12 seconds. If the clock reports
+`speaker_busy`, stop local Music Assistant playback to release the speaker.
+The Sendspin player and the Helios speaker are separate targets.
+
+## Bluetooth proxy
+
+With the HA Bluetooth integration installed, a compatible clock forwards
+nearby BLE advertisements and offers three GATT connection slots. Proxying
+is enabled by default for supported clocks. Turn off **Bluetooth proxy** in
+the options of an individual Helios entry to stop it. Nearby device identifiers
+and advertising data reach the HA Bluetooth subsystem while it runs.
+
+On Android 10, enable Bluetooth and location and grant location permission
+for scanning. The app does not read GPS coordinates. The clock menu helps
+resolve missing permissions. The Helios sidebar shows scanner status, received
+packet count, time since the last packet and slots in use. A registered
+scanner can be idle if no device is advertising. Classic Bluetooth, advertising
+from the clock and peripherals that require bonding are unsupported.
+
+## Banner action
+
+`helios.show_banner` shows a banner over the clock's dashboard from an automation
+(Helios 0.22 or newer): a title, optional text, an optional picture from an `image.*`
+or `camera.*` entity, how long it stays (5-3600 s, default 60), and whether it blinks
+the dock lamp, beeps once and wakes the screen. The newest banner replaces the one up;
+a tap closes it. When to show it - quiet hours, which camera - is the automation's call.
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: image.camera_front_person
+    to: null   # state changes only; the access_token attribute changes every 5 minutes
+actions:
+  - action: helios.show_banner
+    data:
+      config_entry_id: <the clock>
+      title: Someone at the door
+      image_entity: image.camera_front_person
+      blink: true
+      sound: true
+```
+
+An offline clock fails the action; a clock older than 0.22 fails it with a message
+saying so. Details: SPEC 0.22 in the Helios repository.
 
 ## Clock appearance
 
@@ -122,6 +194,21 @@ with an authenticated `GET /api/helios/appearance/<entry_id>/<image_id>`, which
 serves only the current image and only to that clock's user or an administrator.
 
 ## Dashboard editor
+
+The sidebar follows HA's language, using Polish for Polish and English for
+other languages. Double-click a page name to rename it. A card's type can
+be changed in its form. If HA has a newer layout, the editor keeps your
+unsaved changes and offers **Download layout** before you reload.
+
+On Helios 0.24+, choose `display: icon` for an icon-only tile or
+`display: trend` for a numeric `sensor.*` without an attribute. A trend
+shows the current value and 24 completed hours of HA recorder statistics.
+Missing hours leave a gap. [Example dashboard](https://github.com/SychPL/helios/blob/v0.24.0/ha/helios-clock-024.yaml).
+
+An **Image** card accepts an `image.*` or `camera.*` entity. On a clock
+running 0.24, tap a camera card for a full-screen MJPEG preview through HA.
+It closes on tap, when the app goes into the background or after a minute.
+Snapshot-only cameras show the last frame.
 
 The sidebar entry **Helios** (administrators only) is a visual editor for the
 clock's layout: a 4x3 canvas, pages, one form per card. Click an empty cell to
@@ -182,6 +269,13 @@ administrators.
 
 ## Contributors
 
+[@mkaatman](https://github.com/mkaatman) contributed the English editor,
+inline page renaming, card type changes, config entry API updates, detailed
+error messages and upload validation in [#10](https://github.com/SychPL/ha-helios/pull/10),
+[#11](https://github.com/SychPL/ha-helios/pull/11),
+[#12](https://github.com/SychPL/ha-helios/pull/12) and
+[#13](https://github.com/SychPL/ha-helios/pull/13).
+
 [Mark Graham](https://github.com/markgraham924) created the original Spotify,
 Assist and Predbat editor support in his fork. It was adapted for ha-helios
 0.21; [NOTICE](NOTICE) links the source commits.
@@ -202,6 +296,9 @@ those tests, the node tests and an import check on every push.
 
 Strings live in `strings.json` (English) and `translations/pl.json` (Polish).
 Logs and exception texts are English; entity names come from translation keys,
-so they follow the language of each Home Assistant user.
+so they follow the language of each Home Assistant user. The dashboard editor
+panel does the same: Polish for Polish users, English for everyone else. Its
+texts live in `panel/helios-i18n.js`, keyed by the Polish source text, so
+another language is one more catalog there.
 
 The Polish README is kept as [README.pl.md](README.pl.md).

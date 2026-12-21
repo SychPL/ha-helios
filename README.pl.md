@@ -4,8 +4,9 @@ Integracja dla zegara z aplikacją [Helios](https://github.com/SychPL/helios) (L
 
 ## Zgodność wersji
 
-Od wydania 0.21 integracja i aplikacja mają wspólny numer główny i poboczny:
-`ha-helios` 0.21.x odpowiada Heliosowi 0.21.x. Numery poprawek mogą się
+Zaktualizuj integrację w HACS do 0.24.x i zrestartuj HA. Następnie zainstaluj
+[Heliosa 0.24.x](https://github.com/SychPL/helios/releases/tag/v0.24.0)
+na dotychczasowej aplikacji. Zegar zachowa parowanie. Numery poprawek mogą się
 różnić. Edytor pokazuje wersję każdego sparowanego zegara i minimalną wersję
 wymaganą przez karty na pulpicie. Nie zapisze układu, jeżeli zegar korzystający
 z tego pulpitu ma za starą lub nieznaną wersję. Najpierw zaktualizuj zegary
@@ -24,7 +25,8 @@ oddzielny numer wersji.
 | `binary_sensor` Ładowanie telefonu | listener ładowania Qi; niedostępny bez docka |
 | `light` Lampka docka | on/off z odczytu OEM, jasność 1-10 jako nastawa |
 | `number` Głośność urządzenia | `STREAM_MUSIC` 0-100 %, odczyt co 3 s |
-| `media_player` Głośnik zegara | ta sama głośność urządzenia jako odtwarzacz (tylko `volume_set`/`volume_step`), żeby Assist rozumiał "głośniej"/"ustaw głośność" w obszarze zegara; muzykę obsługuje osobny odtwarzacz Music Assistant |
+| `media_player` Głośnik zegara | głośność, sterowanie i odtwarzanie bezpośrednio z HA od wersji 0.24 |
+| `sensor` Stan Bluetooth | stan skanera BLE na zegarze |
 
 Urządzenie w rejestrze HA ma stały identyfikator instalacji Heliosa, więc obszar przypisany w HA daje kontekst pokoju dla poleceń głosowych (`device_id` w `assist_pipeline/run`).
 
@@ -42,10 +44,43 @@ Ponowne parowanie tego samego zegara odświeża istniejący wpis (nowy token, st
 ## Zachowanie i bezpieczeństwo
 
 - Encje są niedostępne, dopóki zegar nie prześle pierwszego snapshotu; rozłączenie gniazda oznacza je jako `unavailable` bez dodatkowych heartbeatów.
-- Polecenia (`lamp.turn_on`, `lamp.turn_off`, `lamp.set_brightness`, `audio.set_device_volume`) to zamknięta lista; HA czeka na potwierdzenie do 10 s i nigdy nie ponawia.
+- [Protokół](docs/PROTOCOL.md) określa dozwolone polecenia i limity czasu. HA nie ponawia ich automatycznie.
 - Każdy zegar ma własnego użytkownika systemowego HA (bez uprawnień administratora, tylko z sieci lokalnej) i token ważny 10 lat, tworzone przy parowaniu i usuwane razem z wpisem. Kanał przyjmuje tylko połączenia tego użytkownika.
 - Parowanie idzie przez nieuwierzytelniony `POST /api/helios/pair` w sieci lokalnej: kod 6 cyfr ważny 5 minut, po 5 błędnych próbach z jednego adresu ten adres jest blokowany na 5 minut, odpowiedzi błędów nie zdradzają niczego, kod i token nie trafiają do dziennika.
-- Music Assistant: integracja bierze adres i token z wpisu core `music_assistant`, tworzy dla zegara osobny token MA (widoczny na liście tokenów w MA) i podaje adres Sendspin (`ws://<host MA>:8927/sendspin`, do nadpisania w opcjach). Bez MA w HA zegar działa bez muzyki.
+- Music Assistant: integracja bierze adres i token z wpisu core `music_assistant`, tworzy dla zegara osobny token MA (widoczny na liście tokenów w MA) i podaje adres Sendspin (`ws://<host MA>:8927/sendspin`, do nadpisania w opcjach). Jeśli dodatek MA nie pozwala utworzyć tokenu, można wpisać własny token MA w opcjach Heliosa. Zmiana trafia do połączonego zegara bez ponownego parowania.
+
+## Dźwięk z Home Assistant
+
+W przeglądarce multimediów lub Radio Browser wybierz **Głośnik zegara**.
+Music Assistant jest opcjonalny. Aby odtworzyć plik w automatyzacji, umieść
+go w lokalnym katalogu multimediów HA i podstaw identyfikator swojego głośnika.
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.studio_clock_speaker
+data:
+  media_content_id: media-source://media_source/local/chime.mp3
+  media_content_type: music
+```
+
+W `media_content_id` możesz też podać bezpośredni adres HTTP(S) dźwięku
+obsługiwanego przez Androida 10. Adres musi być dostępny z sieci zegara.
+Ładowanie trwa najwyżej 12 s i można je zatrzymać. Gdy pojawi się
+`speaker_busy`, zatrzymaj odtwarzanie w Music Assistant, aby zwolnić głośnik.
+Adres odtwarzanego pliku nie trafia do stanu encji.
+
+## Proxy Bluetooth
+
+Integracja Bluetooth w HA może odbierać z zegara rozgłoszenia BLE i korzystać
+z trzech połączeń GATT. Proxy jest domyślnie włączone dla obsługiwanych
+zegarów. Aby zatrzymać przesyłanie identyfikatorów i rozgłoszeń pobliskich
+urządzeń do HA, wyłącz **Proxy Bluetooth** w opcjach danego zegara.
+
+Android 10 wymaga włączonego Bluetooth, lokalizacji i zgody na dostęp do
+lokalizacji. Helios nie odczytuje współrzędnych GPS. Stan i brakujące zgody
+widać w menu zegara. Panel HA pokazuje też liczbę pakietów, czas od ostatniego
+i zajęte sloty. Proxy nie obsługuje Bluetooth Classic ani parowania z urządzeniami.
 
 ## Rozwój
 
@@ -54,6 +89,18 @@ Ponowne parowanie tego samego zegara odświeża istniejący wpis (nowy token, st
 Protokół kanału (`helios/connect`, `helios/state`, `helios/result`) opisuje specyfikacja w repozytorium aplikacji: `docs/SPEC-0.7-home-assistant-integration.md`.
 
 ## Edytor dashboardu
+
+Panel używa języka polskiego lub angielskiego według ustawień HA. Kliknij
+dwukrotnie nazwę strony, aby ją zmienić. Typ karty zmienisz w formularzu.
+Gdy ktoś zapisze nowszy układ, użyj **Pobierz układ**, aby zachować swoją
+wersję przed odświeżeniem.
+
+[Przykładowy pulpit](https://github.com/SychPL/helios/blob/v0.24.0/ha/helios-clock-024.yaml)
+pokazuje samą ikonę (`display: icon`) i wykres za 24 zakończone godziny
+(`display: trend`). Wykres wymaga liczbowej encji `sensor.*` bez atrybutu
+i statystyk rejestratora. Luki w historii nie ukrywają aktualnego odczytu.
+Od 0.24 dotknięcie karty obrazu z encją `camera.*` otwiera podgląd MJPEG
+przez HA na maksymalnie minutę. Dotknij ponownie, aby go zamknąć.
 
 Karty **Spotify** (`spotify`), **Asystent** (`assistant`) i **Predbat** (`predbat`)
 pojawiły się w edytorze 0.21 i wymagają Heliosa 0.20 na zegarze. Spotify otwiera

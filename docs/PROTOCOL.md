@@ -95,9 +95,9 @@ token and then issues one subscription.
   "type": "helios/connect",
   "protocol": 2,
   "installation_id": "0f3c1b2a-...",
-  "app_version": "0.9.1",
-  "version_code": 29,
-  "capabilities": ["music"]
+  "app_version": "0.24.0",
+  "version_code": 50,
+  "capabilities": ["lamp", "volume", "music", "bluetooth", "play_media"]
 }
 ```
 
@@ -132,6 +132,7 @@ focus point, image URL). Sent on connect and again after every options change.
   "type": "connection",
   "pipeline": "<assist pipeline id>",
   "dashboard_path": "helios-clock",
+  "bluetooth": true,
   "music_assistant": { "url": "http://ma:8095", "token": "...", "sendspin_url": "ws://ma:8927/sendspin" },
   "diagnostics_url": null
 }
@@ -146,11 +147,46 @@ so the clock can follow with its player name and voice context.
 **`command`** - a command from Home Assistant:
 
 ```json
-{ "type": "command", "request_id": "...", "command": "lamp.set_brightness", "args": { "brightness": 7 } }
+{ "type": "command", "request_id": "...", "command": "lamp.set_brightness", "args": { "level": 7 } }
 ```
 
-The allowlist is closed: `lamp.turn_on`, `lamp.turn_off`, `lamp.set_brightness`,
-`audio.set_device_volume`.
+Lamp commands are `lamp.turn_on`, `lamp.turn_off` and `lamp.set_brightness`
+with an integer `level` from 1 to 10. `audio.set_device_volume` accepts
+`percent` from 0 to 100. The player accepts `music.play`, `music.pause` and
+`music.stop`. Other supported commands are described below.
+
+**Direct audio** requires the `play_media` capability. HA resolves a media
+source and sends a playable URL over the existing subscription.
+
+```json
+{ "type": "command", "request_id": "...", "command": "music.play_media", "args": { "url": "https://media.example.org/live.mp3", "title": "Studio radio" } }
+```
+
+Only HTTP(S) URLs are accepted. The optional title is the only media metadata
+returned in state. Never copy a signed URL into a title. The clock confirms
+when playback starts. Loading can be cancelled by `music.stop` and has a
+12-second limit. HA waits up to 16 seconds. Common error codes include
+`speaker_busy`, `media_error`, `media_timeout` and `stopped`.
+
+`banner.show` (Helios 0.22, sent by the `helios.show_banner` action) shows a
+banner over the dashboard:
+
+```json
+{ "type": "command", "request_id": "...", "command": "banner.show",
+  "args": { "title": "Someone at the door", "message": "Front camera",
+            "image_entity": "image.camera_front_person", "duration": 60,
+            "blink": true, "sound": true, "wake_screen": true } }
+```
+
+`title` is 1-40 characters, `message` (optional) up to 120, `image_entity`
+(optional) an `image.*` or `camera.*` entity the clock fetches itself through
+`/api/image_proxy` or `/api/camera_proxy`, `duration` 5-3600 seconds; `blink`,
+`sound` and `wake_screen` are booleans. Home Assistant always sends the last
+four. The banner has its own resource on the clock, outside the hardware
+command queue, so it never answers `busy`; it may answer `not_visible` (the
+Helios panel is not in front, nothing is kept) or `invalid_args`. A clock older
+than 0.22 answers `unknown_command`, which the action reports as "needs Helios
+0.22 or newer". `ok` means the banner was accepted, not that its photo loaded.
 
 **`replaced`** - another device subscribed with the same installation id. The
 clock stops; it does not retry, because it no longer owns the pairing.
@@ -163,11 +199,43 @@ clock retries the subscription on the same socket.
 Telemetry, pushed by the clock whenever something changes:
 
 ```json
-{ "id": 2, "type": "helios/state", "state": { "app_version": "0.9.1", "voice_state": "idle", "dock_connected": true, "charging": false, "lamp_on": true, "lamp_brightness": 7, "device_volume": 35 } }
+{
+  "id": 2, "type": "helios/state",
+  "state": {
+    "app_version": "0.24.0", "version_code": 50, "voice_state": "idle",
+    "dock_connected": true, "charging": false, "led_on": true, "led_brightness": 7,
+    "pad_version": null, "volume_percent": 35, "music_state": "playing",
+    "media_title": "Studio radio", "bluetooth_state": "scanning",
+    "lux": 23, "uptime_seconds": 56
+  }
+}
 ```
 
 Entities stay `unavailable` until the first snapshot arrives. A reported
 `app_version` that differs from the stored one updates the device registry.
+
+### Bluetooth over the active subscription
+
+The clock advertises the `bluetooth` capability. HA sets `connection.bluetooth`
+to true only when the proxy is enabled and its HA scanner is registered.
+The clock checks Android permissions and radio state before scanning.
+Losing the session or disabling the proxy tears down its GATT connections.
+
+- `helios/bt/adv` carries an `adv` array of tuples
+  `[address, rssi, base64_advertisement, age_ms]`. Each clock message carries
+  at most 50 entries. The receiver limits processing to 200 entries and
+  accepts at most 62 decoded bytes per advertisement.
+- `bt.connect` takes `address`, `timeout_ms` and an `attempt` identifier.
+  Successful result data contains `conn`, `mtu` and the service tree. Handles
+  are local to this connection. The clock exposes three slots.
+- `bt.read`, `bt.write`, `bt.read_descriptor`, `bt.write_descriptor` and
+  `bt.notify` use `conn` and `handle`. Values are base64 strings in `data`.
+  Characteristic writes include `response`, and notifications use `enable`.
+- `helios/bt/event` reports `conn` and `event` (`notify` with `handle` and
+  `data`, or `disconnected`). `bt.disconnect` closes a known `conn` or
+  cancels a specific connection attempt by `address` and `attempt`.
+- GATT operations expire after 10 seconds, except connection attempts
+  which allow up to 30 seconds. HA adds two seconds for the reply.
 
 ### `helios/result`
 
@@ -177,9 +245,10 @@ The answer to one `command` event:
 { "id": 3, "type": "helios/result", "request_id": "...", "status": "ok" }
 ```
 
-`status` is `ok`, `busy` (another command for the same resource is in flight),
-or an error code. Home Assistant waits 10 s; a timeout is an error, never a
-retry, because the outcome on the device is unknown.
+`status` is `ok`, `busy` (another hardware command is in flight)
+or `error` with a separate `code`. GATT replies can also carry a `data`
+object. The default HA timeout is 10 seconds. HA does not retry timed-out
+commands because the result on the device is unknown.
 
 Both `helios/state` and `helios/result` require an active `helios/connect`
 subscription on the same connection, otherwise they fail with `unauthorized`.
@@ -187,8 +256,10 @@ subscription on the same connection, otherwise they fail with `unauthorized`.
 ### `helios/clocks` and `helios/clock/set_dashboard` (administrators)
 
 Used by the editor panel, never by a clock (a clock's user is not an administrator).
-`helios/clocks` returns `{"clocks": [{"entry_id", "name", "area", "dashboard_path", "online"}]}`,
-one row per paired clock. `helios/clock/set_dashboard` with `entry_id` and `dashboard_path` (a lowercase
+`helios/clocks` returns a `clocks` list with `entry_id`, `name`, `area`,
+`dashboard_path`, `app_version` and `online` for each paired clock. Connected
+clocks with BLE support also report a `bluetooth` object containing `active`,
+`state`, `packets`, `last_packet_seconds`, `slots` and `in_use`. `helios/clock/set_dashboard` with `entry_id` and `dashboard_path` (a lowercase
 slug with a hyphen, at most 64 characters) stores the path with the clock's entry; the next `connection`
 event, sent right away to a connected clock, carries it. Errors: `not_found`, `invalid_format`, `unauthorized`.
 

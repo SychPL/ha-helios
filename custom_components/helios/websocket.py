@@ -33,6 +33,55 @@ def _coordinator_for_connection(hass: HomeAssistant, connection) -> HeliosCoordi
     return None
 
 
+async def async_refresh_music(hass: HomeAssistant, entry, *, force: bool = False) -> None:
+    """Refresh a changed MA section under the pairing lock, on connect or on a live options edit."""
+    installation_id = entry.data["installation_id"]
+    owner = entry.data.get("user_id")
+    section = entry.data.get("music_assistant")
+    options = dict(entry.options)
+    manual = (options.get("music_token") or "").strip()
+    source = identity.quiet_music_source(hass) if manual else identity.music_source(hass)
+    stale = section is not None and (
+        (source is None and not manual)
+        or (source is not None and section.get("source_url") != source[0])
+        or section.get("minted") != MUSIC_SECTION_REVISION
+        or (manual and section.get("token") != manual)
+        or (not manual and section.get("manual"))
+    )
+    if not (force or stale or (section is None and (source or manual))):
+        return
+
+    def current() -> bool:
+        return (
+            _entry_for(hass, installation_id) is entry
+            and entry.data.get("user_id") == owner
+            and entry.data.get("music_assistant") == section
+            and all((entry.options.get(key) or "") == (options.get(key) or "") for key in identity.MUSIC_ACCESS_KEYS)
+        )
+
+    locks = hass.data[DOMAIN]["locks"]
+    lock = locks.setdefault(installation_id, asyncio.Lock())
+    try:
+        async with lock:
+            if not current():
+                return
+            fresh = await identity.async_create_music_section(hass, installation_id, options) if source or manual else None
+            if not current():
+                await identity.async_revoke_music_section(hass, fresh)
+                return
+            if fresh == section:
+                return
+            try:
+                hass.config_entries.async_update_entry(entry, data={**entry.data, "music_assistant": fresh})
+            except Exception:  # noqa: BLE001 - keep the stored credential on a failed write
+                await identity.async_revoke_music_section(hass, fresh)
+            else:
+                await identity.async_revoke_music_section(hass, section)
+    finally:
+        if not lock.locked() and not lock._waiters:  # noqa: SLF001 - same lifetime as the pairing lock
+            locks.pop(installation_id, None)
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "helios/connect",
@@ -61,41 +110,7 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict) -> None:
     if entry is None:
         connection.send_error(msg["id"], "unauthorized", "Unknown device, or paired with a different user - pair it again with a code")
         return
-    section = entry.data.get("music_assistant")
-    manual = (entry.options.get("music_token") or "").strip()
-    source = identity.music_source(hass) if not manual else identity.quiet_music_source(hass)
-    # MA gone, a different MA server, a pasted token that changed, or a section from an older version (address or token unusable)
-    stale = section is not None and (
-        (source is None and not manual)
-        or (source is not None and section.get("source_url") != source[0])
-        or section.get("minted") != MUSIC_SECTION_REVISION
-        or (manual and section.get("token") != manual)
-        or (not manual and section.get("manual"))
-    )
-    missing = section is None and (source is not None or manual)
-    if stale or missing:
-        lock = data["locks"].setdefault(installation_id, asyncio.Lock())
-        try:
-            async with lock:  # the same lock the pairing transaction holds through its steps 3-5
-                entry = owned()
-                if entry is None:
-                    connection.send_error(msg["id"], "unauthorized", "This device has been paired again")
-                    return
-                if entry.data.get("music_assistant") != section:
-                    section = entry.data.get("music_assistant")  # another connect already did the work
-                else:
-                    old = section
-                    fresh = await identity.async_create_music_section(hass, installation_id, dict(entry.options)) if (source is not None or manual) else None
-                    try:
-                        hass.config_entries.async_update_entry(entry, data={**entry.data, "music_assistant": fresh})
-                    except Exception:  # noqa: BLE001 - the stored (old) section stays valid: only the token of this attempt goes
-                        await identity.async_revoke_music_section(hass, fresh)
-                    else:
-                        section = fresh
-                        await identity.async_revoke_music_section(hass, old)  # only after the new section is persisted (best effort when the server is gone)
-        finally:
-            if not lock.locked() and not lock._waiters:  # noqa: SLF001 - every exit path drops an idle lock
-                data["locks"].pop(installation_id, None)
+    await async_refresh_music(hass, entry)
     coordinator: HeliosCoordinator | None = None
     for _ in range(50):  # a freshly created or reloaded entry finishes its setup shortly after the flow completes
         entry = owned()
@@ -114,10 +129,10 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict) -> None:
         connection.send_error(msg["id"], "not_ready", "The Helios integration is still loading")
         return
     sub_id = msg["id"]
-    coordinator.attach(connection, sub_id)
+    coordinator.attach(connection, sub_id, msg.get("capabilities", ()))
 
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, installation_id)})
-    _music_issue(hass, entry, section, device)
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, installation_id), entry.entry_id)
+    update_music_issue(hass, entry, entry.data.get("music_assistant"), device)
 
     @callback
     def device_updated(event) -> None:
@@ -147,7 +162,7 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict) -> None:
 
 
 @callback
-def _music_issue(hass: HomeAssistant, entry, section: dict | None, device) -> None:
+def update_music_issue(hass: HomeAssistant, entry, section: dict | None, device) -> None:
     """A clock without music while Music Assistant runs is a Repairs item, not just a log line (the add-on mints no token)."""
     issue_id = f"no_music_{entry.entry_id}"
     if section is None and identity.quiet_music_source(hass) is not None:
@@ -169,7 +184,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "helios/result", vol.Required("request_id"): cv.string, vol.Required("status"): cv.string, vol.Optional("code"): cv.string}
+    {vol.Required("type"): "helios/result", vol.Required("request_id"): cv.string, vol.Required("status"): cv.string, vol.Optional("code"): cv.string, vol.Optional("data"): dict}
 )
 @callback
 def ws_result(hass: HomeAssistant, connection, msg: dict) -> None:
@@ -177,7 +192,33 @@ def ws_result(hass: HomeAssistant, connection, msg: dict) -> None:
     if coordinator is None:
         connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
         return
-    coordinator.resolve(msg["request_id"], msg["status"], msg.get("code"))
+    coordinator.resolve(msg["request_id"], msg["status"], msg.get("code"), msg.get("data"))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "helios/bt/adv", vol.Required("adv"): list})
+@callback
+def ws_bt_adv(hass: HomeAssistant, connection, msg: dict) -> None:
+    """SPEC 0.23 pkt 2.1: a batch of advertisements the clock heard; validated item by item in the scanner."""
+    coordinator = _coordinator_for_connection(hass, connection)
+    if coordinator is None or coordinator.bluetooth is None:
+        connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
+        return
+    coordinator.bluetooth.on_advertisements(msg["adv"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "helios/bt/event", vol.Required("conn"): int, vol.Required("event"): vol.In(["notify", "disconnected"]), vol.Optional("handle"): int, vol.Optional("data"): cv.string}
+)
+@callback
+def ws_bt_event(hass: HomeAssistant, connection, msg: dict) -> None:
+    """SPEC 0.23 pkt 2.1: a notification from, or the loss of, one GATT connection held by the clock."""
+    coordinator = _coordinator_for_connection(hass, connection)
+    if coordinator is None or coordinator.bluetooth is None:
+        connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
+        return
+    coordinator.bluetooth.on_event(msg["conn"], msg["event"], msg.get("handle"), msg.get("data"))
     connection.send_result(msg["id"])
 
 
@@ -190,7 +231,7 @@ def ws_clocks(hass: HomeAssistant, connection, msg: dict) -> None:
     entries = hass.data.get(DOMAIN, {}).get("entries", {})
     clocks = []
     for entry in hass.config_entries.async_entries(DOMAIN):
-        device = devices.async_get_device(identifiers={(DOMAIN, entry.data.get("installation_id"))})
+        device = devices.async_get_device_by_identifier((DOMAIN, entry.data.get("installation_id")), entry.entry_id)
         area = areas.async_get_area(device.area_id) if device and device.area_id else None
         coordinator = entries.get(entry.entry_id)
         clocks.append({
@@ -200,6 +241,9 @@ def ws_clocks(hass: HomeAssistant, connection, msg: dict) -> None:
             "dashboard_path": dashboard_path_for(dict(entry.data)),
             "app_version": entry.data.get("app_version"),
             "online": coordinator is not None and coordinator.connection is not None,
+            **({"bluetooth": {**coordinator.bluetooth.diagnostics(), "state": coordinator.value("bluetooth_state")}}
+               if coordinator is not None and coordinator.connection is not None and coordinator.bluetooth is not None
+               and "bluetooth" in coordinator.capabilities else {}),
         })
     clocks.sort(key=lambda c: (c["name"] or "").casefold())
     connection.send_result(msg["id"], {"clocks": clocks})
@@ -229,5 +273,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_connect)
     websocket_api.async_register_command(hass, ws_state)
     websocket_api.async_register_command(hass, ws_result)
+    websocket_api.async_register_command(hass, ws_bt_adv)
+    websocket_api.async_register_command(hass, ws_bt_event)
     websocket_api.async_register_command(hass, ws_clocks)
     websocket_api.async_register_command(hass, ws_set_dashboard)
