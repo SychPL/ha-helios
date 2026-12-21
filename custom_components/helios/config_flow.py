@@ -133,8 +133,6 @@ class HeliosOptionsFlow(OptionsFlow):
             self._draft = user_input
             if int(user_input.get("dark_exit", 0)) <= int(user_input.get("dark_enter", 0)):
                 errors["dark_exit"] = "dark_exit_too_low"  # the gap between the two is the hysteresis
-            if user_input["background"] == "upload":
-                return await self.async_step_upload()
             music = (user_input.get("music_url") or "").strip()
             if music and not music.startswith(("http://", "https://")):
                 errors["music_url"] = "invalid_url"
@@ -147,7 +145,8 @@ class HeliosOptionsFlow(OptionsFlow):
             if user_input["background"] == "keep" and not self._has_image():
                 errors["background"] = "no_image"
             elif not errors:
-                return await self._save(None)
+                # the upload step saves the whole draft, so it may only start once every other field is valid
+                return await (self.async_step_upload() if user_input["background"] == "upload" else self._save(None))
         has_image = self._has_image()
         choices = ["solid"] + (["keep"] if has_image else []) + ["upload"]
         default_background = "keep" if background["type"] == "image" and has_image else "solid"
