@@ -12,3 +12,11 @@ ha-ffmpeg==3.2.2
 # requirements of bluetooth and its usb dependency (bt_proxy registers a remote scanner there)
 aiousbwatcher==1.1.2
 serialx==1.8.2
+# Match the Bluetooth manifest of HA 2026.8.3. The test plugin patches habluetooth.util.recover_adapter.
+habluetooth==6.26.5
+bleak==3.0.2
+bleak-retry-connector==4.6.3
+bluetooth-adapters==2.4.0
+bluetooth-auto-recovery==1.6.4
+bluetooth-data-tools==1.29.18
+dbus-fast==5.0.22; sys_platform == "linux"
