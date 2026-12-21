@@ -17,6 +17,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import appearance as ap
 from . import identity, panel, websocket
+from .bt_proxy import BluetoothProxy
 from .const import DOMAIN, new_domain_data
 from .coordinator import HeliosCommandError, HeliosCoordinator
 from .http import async_register_views
@@ -78,6 +79,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if repaired != dict(entry.options):
         hass.config_entries.async_update_entry(entry, options=repaired)
     coordinator = HeliosCoordinator(hass, entry)
+    coordinator.bluetooth = BluetoothProxy(hass, coordinator)
+    entry.async_on_unload(coordinator.bluetooth.unload)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
@@ -99,6 +102,7 @@ async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if coordinator is not None:
         coordinator.send_appearance()
         coordinator.send_connection(identity.connection_payload(hass, dict(entry.data), dict(entry.options)))
+        coordinator.bluetooth.sync()  # the proxy switch registers or drops the scanner
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

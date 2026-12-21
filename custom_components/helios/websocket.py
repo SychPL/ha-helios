@@ -114,7 +114,7 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict) -> None:
         connection.send_error(msg["id"], "not_ready", "The Helios integration is still loading")
         return
     sub_id = msg["id"]
-    coordinator.attach(connection, sub_id)
+    coordinator.attach(connection, sub_id, msg.get("capabilities", ()))
 
     device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, installation_id)})
     _music_issue(hass, entry, section, device)
@@ -169,7 +169,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict) -> None:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "helios/result", vol.Required("request_id"): cv.string, vol.Required("status"): cv.string, vol.Optional("code"): cv.string}
+    {vol.Required("type"): "helios/result", vol.Required("request_id"): cv.string, vol.Required("status"): cv.string, vol.Optional("code"): cv.string, vol.Optional("data"): dict}
 )
 @callback
 def ws_result(hass: HomeAssistant, connection, msg: dict) -> None:
@@ -177,7 +177,33 @@ def ws_result(hass: HomeAssistant, connection, msg: dict) -> None:
     if coordinator is None:
         connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
         return
-    coordinator.resolve(msg["request_id"], msg["status"], msg.get("code"))
+    coordinator.resolve(msg["request_id"], msg["status"], msg.get("code"), msg.get("data"))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "helios/bt/adv", vol.Required("adv"): list})
+@callback
+def ws_bt_adv(hass: HomeAssistant, connection, msg: dict) -> None:
+    """SPEC 0.23 pkt 2.1: a batch of advertisements the clock heard; validated item by item in the scanner."""
+    coordinator = _coordinator_for_connection(hass, connection)
+    if coordinator is None or coordinator.bluetooth is None:
+        connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
+        return
+    coordinator.bluetooth.on_advertisements(msg["adv"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "helios/bt/event", vol.Required("conn"): int, vol.Required("event"): vol.In(["notify", "disconnected"]), vol.Optional("handle"): int, vol.Optional("data"): cv.string}
+)
+@callback
+def ws_bt_event(hass: HomeAssistant, connection, msg: dict) -> None:
+    """SPEC 0.23 pkt 2.1: a notification from, or the loss of, one GATT connection held by the clock."""
+    coordinator = _coordinator_for_connection(hass, connection)
+    if coordinator is None or coordinator.bluetooth is None:
+        connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
+        return
+    coordinator.bluetooth.on_event(msg["conn"], msg["event"], msg.get("handle"), msg.get("data"))
     connection.send_result(msg["id"])
 
 
@@ -229,5 +255,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_connect)
     websocket_api.async_register_command(hass, ws_state)
     websocket_api.async_register_command(hass, ws_result)
+    websocket_api.async_register_command(hass, ws_bt_adv)
+    websocket_api.async_register_command(hass, ws_bt_event)
     websocket_api.async_register_command(hass, ws_clocks)
     websocket_api.async_register_command(hass, ws_set_dashboard)

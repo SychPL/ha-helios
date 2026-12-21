@@ -36,15 +36,21 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         self.connection = None
         self.sub_id: int | None = None
         self.available = False
+        self.capabilities: frozenset[str] = frozenset()
+        self.bluetooth = None  # BluetoothProxy, set by async_setup_entry (SPEC 0.23)
         self._pending: dict[str, asyncio.Future] = {}
 
     @callback
-    def attach(self, connection, sub_id: int) -> None:
+    def attach(self, connection, sub_id: int, capabilities=()) -> None:
         """A newly authorized subscription replaces the previous one; the old cleanup must not touch the new owner."""
         old_connection, old_sub = self.connection, self.sub_id
         self.connection, self.sub_id = connection, sub_id
         self.available = False
+        self.capabilities = frozenset(capabilities)
         self._fail_pending("replaced")
+        if self.bluetooth is not None:
+            self.bluetooth.channel_lost()  # the previous subscription's connections are closed by the clock
+            self.bluetooth.sync()
         if old_connection is not None and old_connection is not connection:
             try:
                 old_connection.send_event(old_sub, {"type": "replaced"})
@@ -63,6 +69,8 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         self.connection, self.sub_id = None, None
         self.available = False
         self._fail_pending(reason)
+        if self.bluetooth is not None:
+            self.bluetooth.channel_lost()
         self.async_update_listeners()
 
     @callback
@@ -110,13 +118,13 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         self.async_set_updated_data(state)
 
     @callback
-    def resolve(self, request_id: str, status: str, code: str | None) -> None:
+    def resolve(self, request_id: str, status: str, code: str | None, data: dict | None = None) -> None:
         future = self._pending.pop(request_id, None)
         if future is not None and not future.done():
-            future.set_result({"status": status, "code": code})
+            future.set_result({"status": status, "code": code, "data": data})
 
-    async def async_command(self, command: str, args: dict) -> None:
-        """One command on the active subscription; timeout means unknown outcome and nothing is retried."""
+    async def async_command(self, command: str, args: dict, timeout: float = COMMAND_TIMEOUT_SECONDS) -> dict | None:
+        """One command on the active subscription; timeout means unknown outcome and nothing is retried. Returns the result's data, if any."""
         if self.connection is None:
             raise HomeAssistantError("Helios is offline")
         request_id = uuid4().hex
@@ -124,13 +132,14 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         self._pending[request_id] = future
         try:
             self.connection.send_event(self.sub_id, {"type": "command", "request_id": request_id, "command": command, "args": args})
-            result = await asyncio.wait_for(future, COMMAND_TIMEOUT_SECONDS)
+            result = await asyncio.wait_for(future, timeout)
         except TimeoutError as err:
-            raise HomeAssistantError("Helios did not confirm the command within 10 s") from err
+            raise HomeAssistantError(f"Helios did not confirm the command within {timeout:g} s") from err
         finally:
             self._pending.pop(request_id, None)
         if result["status"] != "ok":
             raise HeliosCommandError(f"Helios refused the command: {result['status']} {result.get('code') or ''}".strip(), result.get("code"))
+        return result.get("data")
 
     def _fail_pending(self, reason: str) -> None:
         for future in self._pending.values():

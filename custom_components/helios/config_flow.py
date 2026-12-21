@@ -174,6 +174,7 @@ class HeliosOptionsFlow(OptionsFlow):
                 vol.Optional("music_url", default=self.config_entry.options.get("music_url", "")): str,  # SPEC 0.10 pkt 6.1: empty = the address Music Assistant reports
                 vol.Optional("sendspin_url", default=self.config_entry.options.get("sendspin_url", "")): str,  # SPEC 0.10 pkt 6.2: empty = derived from the MA url
                 vol.Optional("diagnostics_url", default=self.config_entry.options.get("diagnostics_url", "")): str,  # empty = no diagnostics sink
+                vol.Required("bluetooth_proxy", default=self.config_entry.options.get("bluetooth_proxy", True)): bool,  # SPEC 0.23: the clock as a Bluetooth adapter for HA
                 # SPEC 0.14: off = never, dark = only a dark room (the 0.13 behaviour), always = after any quiet spell
                 vol.Required("screensaver_mode", default=saver["mode"]): SelectSelector(
                     SelectSelectorConfig(options=list(ap.SCREENSAVER_MODES), mode=SelectSelectorMode.DROPDOWN, translation_key="screensaver_mode")
@@ -233,6 +234,7 @@ class HeliosOptionsFlow(OptionsFlow):
             options["music_url"] = (draft.get("music_url") or "").strip()
             options["sendspin_url"] = (draft.get("sendspin_url") or "").strip()
             options["diagnostics_url"] = (draft.get("diagnostics_url") or "").strip()
+            options["bluetooth_proxy"] = bool(draft.get("bluetooth_proxy", options.get("bluetooth_proxy", True)))
             solid = draft.get("background", "solid") == "solid"
             if solid:
                 background = {"type": "solid"}

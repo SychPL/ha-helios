@@ -32,6 +32,7 @@
           "idle_seconds": "Show it after this much quiet",
           "dark_enter": "Dark below this light level",
           "dark_exit": "Lit at or above this light level",
+          "bluetooth_proxy": "Bluetooth proxy: the clock as a Bluetooth adapter for Home Assistant",
           "notifications_block": "A visible warning tile keeps the panel awake",
           "photos": "Slideshow in a lit room",
           "photo_seconds": "Seconds per photo",

@@ -32,6 +32,7 @@
           "idle_seconds": "Pokaż po tylu sekundach ciszy",
           "dark_enter": "Ciemno poniżej tego poziomu światła",
           "dark_exit": "Jasno od tego poziomu światła",
+          "bluetooth_proxy": "Proxy Bluetooth: zegar jako adapter Bluetooth dla Home Assistant",
           "notifications_block": "Widoczny kafelek ostrzegawczy trzyma panel włączony",
           "photos": "Pokaz zdjęć przy świetle",
           "photo_seconds": "Sekund na zdjęcie",
