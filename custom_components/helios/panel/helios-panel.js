@@ -230,11 +230,11 @@ class HeliosPanel extends HTMLElement {
     this._renaming = { page: this.state.page, added: true }; this._touch();
   }
   /** Rename in place: the current tab becomes a text field (Enter or clicking away keeps it, Escape leaves the name as it was). */
-  _renamePage() { this._renaming = { page: this.state.page, added: false }; this._render(); }
+  _renamePage() { if (!this._renaming) { this._renaming = { page: this.state.page, added: false }; this._render(); } }
   _wireRename() {
     const input = this.shadowRoot.getElementById('pagename');
     if (!input) return;
-    const finish = (keep) => {
+    const finish = (keep, focusTab = false) => {
       const r = this._renaming;
       if (!r) return;
       this._renaming = null;
@@ -242,10 +242,29 @@ class HeliosPanel extends HTMLElement {
       if (keep && p && title !== (p.title || '')) {
         if (title) p.title = title; else if (!r.added) delete p.title; // a new page keeps its default name rather than none
         if (r.added && title) p.id = S.slug(title, this.state.model.pages.filter((o) => o !== p).map((o) => o.id));
-        this._touch();
-      } else this._render();
+        this.state.dirty = true; this._validate();
+      }
+      this._renderStatus();
+      // A blur may be the first half of a click on Save. Replacing the whole editor eats that click.
+      const tab = document.createElement('button');
+      tab.className = 'on'; tab.dataset.act = 'page'; tab.dataset.n = String(r.page);
+      tab.title = t('Kliknij dwukrotnie, aby zmienić nazwę');
+      tab.textContent = p.title || pageLabel(p.id);
+      input.replaceWith(tab);
+      if (focusTab) tab.focus();
     };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false); });
+    input.addEventListener('input', () => {
+      // Save must be clickable before blur commits the new title.
+      const save = this.shadowRoot.getElementById('save');
+      const changed = input.value.trim() !== (this._page().title || '');
+      if (save && !this.state.saving && !this.state.errors.length)
+        save.disabled = !changed && !this.state.dirty && this.state.legacyVersion == null;
+    });
+    input.addEventListener('keydown', (e) => {
+      if (!e.isComposing && (e.key === 'Enter' || e.key === 'Escape')) {
+        e.preventDefault(); finish(e.key === 'Enter', true);
+      }
+    });
     input.addEventListener('blur', () => finish(true));
     input.focus(); input.select();
   }
@@ -267,7 +286,13 @@ class HeliosPanel extends HTMLElement {
     if (act === 'create') { this._createDashboard(); return; }
     if (act === 'clock') { this._onClockChange(el.dataset.id); return; }
     if (act === 'own') { this._ownDashboard(); return; }
-    if (act === 'page') { st.page = Number(el.dataset.n); st.sel = null; this._render(); return; }
+    if (act === 'page') {
+      // Keep the active tab mounted between clicks so the browser can deliver dblclick.
+      if (Number(el.dataset.n) === st.page) {
+        st.sel = null; this._renderGrid(); this._renderSide(); return;
+      }
+      st.page = Number(el.dataset.n); st.sel = null; this._render(); return;
+    }
     if (act === 'add-page') { this._addPage(); return; }
     if (act === 'rename-page') { this._renamePage(); return; }
     if (act === 'delete-page') { this._deletePage(); return; }
@@ -315,7 +340,7 @@ class HeliosPanel extends HTMLElement {
       st.formsReady === false ? `<div class="notice">${t('Formularze HA niedostępne - używam prostych pól.')}</div>` : '',
       st.clocks.length === 0 ? `<div class="notice">${t('Brak sparowanych zegarów.')}</div>` : '',
     ].join('');
-    if (!st.model) { root.innerHTML = `<style>${STYLE}</style>${bar}${notices}`; this._wire(); return; }
+    if (!st.model) { root.innerHTML = `<style>${STYLE}</style>${bar}${notices}`; return; }
     const tabs = `<div class="tabs">${st.model.pages.map((p, n) => this._renaming && this._renaming.page === n
       ? `<input class="tabedit" id="pagename" maxlength="40" value="${esc(p.title || '')}" placeholder="${esc(pageLabel(p.id))}" aria-label="${t('Nazwa strony')}">`
       : `<button class="${n === st.page ? 'on' : ''}" data-act="page" data-n="${n}" ${n === st.page ? `title="${t('Kliknij dwukrotnie, aby zmienić nazwę')}"` : ''}>${esc(p.title || pageLabel(p.id))}</button>`).join('')}
@@ -324,12 +349,10 @@ class HeliosPanel extends HTMLElement {
       <div class="work"><div><div class="screen"><div class="top">HELIOS ${st.page === 0 ? '' : t('· strona {n} z {total} (na zegarze: przesuń palcem)', { n: st.page + 1, total: st.model.pages.length })}</div><div class="grid" id="grid"></div></div>
       <div class="row muted">${t('Kliknij + w pustej komórce, aby dodać kartę.')}</div><div id="errors">${this._errorsHtml()}</div></div>
       <div class="side" id="side"></div></div>`;
-    this._wire();
     this._renderGrid();
     this._renderSide();
     this._wireRename();
   }
-  _wire() {}
   _renderGrid() {
     const grid = this.shadowRoot.getElementById('grid');
     if (!grid || !this.state.model) return;
