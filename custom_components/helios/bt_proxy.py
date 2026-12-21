@@ -14,10 +14,12 @@ import binascii
 from functools import partial
 import hashlib
 import logging
+import math
 import random
 import re
 import time
 from typing import Any
+from uuid import UUID
 
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.client import BaseBleakClient
@@ -46,6 +48,8 @@ RESULT_GRACE = 2.0  # wait a little longer than the clock, so its error wins ove
 MAX_BATCH = 200
 MAX_ADVERTISEMENT = 62  # legacy advertisement plus scan response
 MAX_ORPHANS = 32
+MAX_ATTRIBUTES = 1024
+MAX_VALUE = 512
 MAC = re.compile(r"^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$")
 PROPERTIES = {
     0x01: "broadcast",
@@ -66,12 +70,15 @@ def source_for(installation_id: str) -> str:
     return ":".join(f"{byte:02X}" for byte in digest)
 
 
-def _decode(value: Any, limit: int = 600) -> bytes:
+def _decode(value: Any, limit: int = MAX_VALUE) -> bytes:
     """Base64 from the clock; ValueError for anything else."""
-    if not isinstance(value, str) or len(value) > limit * 2:
+    if not isinstance(value, str) or len(value) > 4 * ((limit + 2) // 3):
         raise ValueError("not base64")
     try:
-        return base64.b64decode(value, validate=True)
+        decoded = base64.b64decode(value, validate=True)
+        if len(decoded) > limit:
+            raise ValueError("value too long")
+        return decoded
     except binascii.Error as err:
         raise ValueError("not base64") from err
 
@@ -79,24 +86,40 @@ def _decode(value: Any, limit: int = 600) -> bytes:
 def build_services(tree: Any, max_write: Any) -> BleakGATTServiceCollection:
     """The clock's service tree as bleak objects; handles are the clock's own numbering."""
     collection = BleakGATTServiceCollection()
-    for item in tree:
-        service = BleakGATTService(None, int(item["handle"]), str(item["uuid"]).lower())
+    seen: set[int] = set()
+
+    def attributes(items: Any):
+        if not isinstance(items, list):
+            raise ValueError("Invalid GATT list")
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid GATT attribute")
+            handle, uuid = item.get("handle"), item.get("uuid")
+            if type(handle) is not int or not 0 <= handle <= 0xFFFF or handle in seen or len(seen) >= MAX_ATTRIBUTES:
+                raise ValueError("Invalid GATT handle")
+            if not isinstance(uuid, str) or len(uuid) != 36:
+                raise ValueError("Invalid GATT UUID")
+            seen.add(handle)
+            yield item, handle, str(UUID(uuid))
+
+    for item, handle, uuid in attributes(tree):
+        service = BleakGATTService(None, handle, uuid)
         collection.add_service(service)
-        for char in item.get("characteristics", []):
-            bits = int(char["properties"])
+        for char, char_handle, char_uuid in attributes(item.get("characteristics", [])):
+            bits = char["properties"]
+            if type(bits) is not int or not 0 <= bits <= 255:
+                raise ValueError("Invalid GATT properties")
             characteristic = BleakGATTCharacteristic(
                 None,
-                int(char["handle"]),
-                str(char["uuid"]).lower(),
+                char_handle,
+                char_uuid,
                 [name for bit, name in PROPERTIES.items() if bits & bit],
                 max_write,
                 service,
             )
             collection.add_characteristic(characteristic)
-            for desc in char.get("descriptors", []):
-                collection.add_descriptor(
-                    BleakGATTDescriptor(None, int(desc["handle"]), str(desc["uuid"]).lower(), characteristic)
-                )
+            for _, desc_handle, desc_uuid in attributes(char.get("descriptors", [])):
+                collection.add_descriptor(BleakGATTDescriptor(None, desc_handle, desc_uuid, characteristic))
     return collection
 
 
@@ -117,12 +140,16 @@ class HeliosScanner(BaseHaRemoteScanner):
         now = time.monotonic()
         for item in batch[:MAX_BATCH]:
             try:
+                if not isinstance(item, list) or len(item) != 4:
+                    continue
                 address, rssi, raw, age_ms = item
+                if type(age_ms) is not int or not 0 <= age_ms <= 10_000:
+                    continue
                 data = _decode(raw, MAX_ADVERTISEMENT)
-                age = min(max(float(age_ms), 0.0), 10_000.0) / 1000
+                age = age_ms / 1000
             except (ValueError, TypeError):
                 continue
-            if not (isinstance(address, str) and MAC.match(address) and isinstance(rssi, int) and -127 <= rssi <= 20):
+            if not (isinstance(address, str) and MAC.fullmatch(address) and type(rssi) is int and -127 <= rssi <= 20):
                 continue
             if not data or len(data) > MAX_ADVERTISEMENT:
                 continue
@@ -137,6 +164,8 @@ class HeliosClient(BaseBleakClient):
         self._proxy = proxy
         self._conn: int | None = None
         self._mtu = 23
+        self._connecting = False
+        self._generation = -1
         self._notify: dict[int, Any] = {}
         self._attempt = 0  # names the connect in flight, so abandoning it cannot close anybody's newer link
 
@@ -150,22 +179,33 @@ class HeliosClient(BaseBleakClient):
 
     async def _call(self, command: str, args: dict, timeout: float = COMMAND_TIMEOUT_SECONDS) -> dict:
         try:
-            return await self._proxy.coordinator.async_command(command, args, timeout=timeout + RESULT_GRACE) or {}
+            generation = self._proxy.generation
+            result = await self._proxy.coordinator.async_command(command, args, timeout=timeout + RESULT_GRACE)
+            if generation != self._proxy.generation:
+                raise BleakError("Helios Bluetooth connection changed")
+            return result or {}
         except HeliosCommandError as err:
             raise BleakError(f"{command} failed: {err.code or err}") from err
         except HomeAssistantError as err:  # the clock is offline or did not answer
             raise BleakError(f"{command} failed: {err}") from err
 
     def _args(self, **args: Any) -> dict:
-        if self._conn is None:
+        if self._conn is None or self._generation != self._proxy.generation or not self._proxy.active:
             raise BleakError("Not connected")
         return {"conn": self._conn, **args}
 
     async def connect(self, pair: bool = False, **kwargs: Any) -> None:
         if pair:
-            _LOGGER.warning("%s: the Helios Bluetooth proxy does not pair; connecting without", self.address)
-        timeout = min(float(kwargs.get("timeout") or self._timeout or 10.0), CONNECT_TIMEOUT_MAX)
+            raise BleakError("The Helios Bluetooth proxy does not support pairing")
         proxy = self._proxy
+        if self._conn is not None or self._connecting or not proxy.can_connect():
+            raise BleakError("Helios Bluetooth connection unavailable")
+        timeout = float(kwargs.get("timeout") or self._timeout or 10.0)
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise BleakError("Invalid Bluetooth timeout")
+        timeout = max(1.0, min(timeout, CONNECT_TIMEOUT_MAX))
+        self._connecting = True
+        self._generation = proxy.generation
         proxy.connecting += 1
         self._attempt = random.getrandbits(31)
         try:
@@ -181,26 +221,37 @@ class HeliosClient(BaseBleakClient):
             except asyncio.CancelledError:  # nobody will own a connection that succeeds after this
                 self._abandon()
                 raise
+            if proxy.generation != self._generation or not proxy.active:
+                raise BleakError("Helios channel changed during connect")
             try:
-                conn = int(data["conn"])
+                conn = data["conn"]
+                if type(conn) is not int or not 0 < conn <= 2**31 - 1 or conn in proxy.clients:
+                    raise ValueError("Invalid connection ID")
                 services = build_services(data["services"], lambda: self._mtu - 3)
-                mtu = int(data.get("mtu", 23))
+                mtu = data.get("mtu", 23)
+                if type(mtu) is not int or not 23 <= mtu <= 517:
+                    raise ValueError("Invalid MTU")
             except (KeyError, TypeError, ValueError, BleakError) as err:
                 self._abandon()
-                raise BleakError(f"bt.connect returned an unusable answer: {err!r}") from err
+                raise BleakError("bt.connect returned an unusable answer") from err
             if conn in proxy.orphans:  # it dropped again before we got here
                 proxy.orphans.discard(conn)
                 raise BleakError("Disconnected right after connecting")
             self._conn, self._mtu, self.services = conn, max(mtu, 23), services
             proxy.clients[conn] = self
         finally:
+            self._connecting = False
             proxy.connecting -= 1
+            if not proxy.connecting:
+                proxy.orphans.clear()
 
     def _abandon(self) -> None:
         """A connect we gave up on: have the clock drop whatever it has, or still gets, for that attempt."""
-        attempt = self._attempt
+        attempt, generation = self._attempt, self._generation
 
         async def drop() -> None:
+            if generation != self._proxy.generation or not self._proxy.active:
+                return
             try:
                 await self._proxy.coordinator.async_command("bt.disconnect", {"address": self.address, "attempt": attempt})
             except HomeAssistantError as err:  # offline: the clock closes everything on its own
@@ -263,10 +314,14 @@ class HeliosClient(BaseBleakClient):
         return await self._read("bt.read_descriptor", descriptor.handle)
 
     async def write_gatt_char(self, characteristic: BleakGATTCharacteristic, data: Any, response: bool) -> None:
+        if len(data) > MAX_VALUE:
+            raise BleakError("GATT value too large")
         payload = base64.b64encode(bytes(data)).decode()
         await self._call("bt.write", self._args(handle=characteristic.handle, data=payload, response=bool(response)))
 
     async def write_gatt_descriptor(self, descriptor: BleakGATTDescriptor, data: Any) -> None:
+        if len(data) > MAX_VALUE:
+            raise BleakError("GATT value too large")
         payload = base64.b64encode(bytes(data)).decode()
         await self._call("bt.write_descriptor", self._args(handle=descriptor.handle, data=payload))
 
@@ -275,14 +330,14 @@ class HeliosClient(BaseBleakClient):
         self._notify[characteristic.handle] = callback  # before the command: the first frame can beat the result
         try:
             await self._call("bt.notify", args)
-        except BleakError:
+        except (BleakError, asyncio.CancelledError):
             self._notify.pop(characteristic.handle, None)
             raise
 
     async def stop_notify(self, characteristic: BleakGATTCharacteristic) -> None:
         args = self._args(handle=characteristic.handle, enable=False)
-        self._notify.pop(characteristic.handle, None)
         await self._call("bt.notify", args)
+        self._notify.pop(characteristic.handle, None)
 
 
 class BluetoothProxy:
@@ -296,34 +351,45 @@ class BluetoothProxy:
         self.clients: dict[int, HeliosClient] = {}
         self.orphans: set[int] = set()  # connections that dropped before their client was registered
         self.connecting = 0
+        self.generation = 0
         self._unregister: list = []
 
     @property
     def enabled(self) -> bool:
         return bool(self.coordinator.entry.options.get(OPTION, True))
 
-    def can_connect(self) -> bool:
-        coordinator = self.coordinator
+    @property
+    def active(self) -> bool:
         return (
             self.scanner is not None
-            and coordinator.connection is not None
-            and CAPABILITY in coordinator.capabilities
-            and len(self.clients) + self.connecting < SLOTS
+            and self.enabled
+            and self.coordinator.connection is not None
+            and CAPABILITY in self.coordinator.capabilities
         )
+
+    def can_connect(self) -> bool:
+        return self.active and len(self.clients) + self.connecting < SLOTS
 
     @callback
     def sync(self) -> None:
         """Register the scanner once a clock that can scan is connected; drop it when the option goes off."""
-        if not self.enabled:
+        if not self.enabled or CAPABILITY not in self.coordinator.capabilities:
             self.unload()
             return
-        if self.scanner is not None or CAPABILITY not in self.coordinator.capabilities:
+        if self.scanner is not None or self.coordinator.connection is None:
             return
         if "bluetooth" not in self.hass.config.components:
             _LOGGER.debug("Bluetooth is not set up in Home Assistant; the clock stays a clock")
             return
+        try:
+            self._register()
+        except Exception:  # noqa: BLE001 - optional adapter failure must never prevent the clock from connecting
+            self.unload()
+            _LOGGER.exception("Could not register the Helios Bluetooth scanner")
+
+    def _register(self) -> None:
         entry = self.coordinator.entry
-        device = dr.async_get(self.hass).async_get_device(identifiers={(DOMAIN, self.coordinator.installation_id)})
+        device = dr.async_get(self.hass).async_get_device_by_identifier((DOMAIN, self.coordinator.installation_id), entry.entry_id)
         connector = HaBluetoothConnector(client=partial(HeliosClient, proxy=self), source=self.source, can_connect=self.can_connect)
         scanner = HeliosScanner(
             self.source,
@@ -333,7 +399,8 @@ class BluetoothProxy:
             requested_mode=BluetoothScanningMode.ACTIVE,
             current_mode=BluetoothScanningMode.ACTIVE,
         )
-        self._unregister = [
+        scanner.proxy = self
+        self._unregister.append(
             async_register_scanner(
                 self.hass,
                 scanner,
@@ -342,15 +409,16 @@ class BluetoothProxy:
                 source_model="Smart Clock 2",
                 source_config_entry_id=entry.entry_id,
                 source_device_id=device.id if device else None,
-            ),
-            scanner.async_setup(),
-        ]
-        scanner.proxy = self
+            )
+        )
+        self._unregister.append(scanner.async_setup())
         self.scanner = scanner
 
     @callback
     def channel_lost(self) -> None:
         """The clock closes every connection when its subscription ends; tell the integrations using them."""
+        self.generation += 1
+        self.coordinator.fail_bluetooth_commands()
         for client in list(self.clients.values()):
             client.dropped()
         self.orphans.clear()
@@ -358,18 +426,23 @@ class BluetoothProxy:
     @callback
     def unload(self) -> None:
         self.channel_lost()
-        for unregister in self._unregister:
-            unregister()
-        self._unregister = []
         self.scanner = None
+        callbacks, self._unregister = self._unregister, []
+        for unregister in callbacks:
+            try:
+                unregister()
+            except Exception:  # noqa: BLE001 - finish the other cleanup even during HA shutdown
+                _LOGGER.exception("Could not remove a Helios Bluetooth scanner callback")
 
     @callback
     def on_advertisements(self, batch: list) -> None:
-        if self.scanner is not None:
+        if self.active:
             self.scanner.on_batch(batch)
 
     @callback
     def on_event(self, conn: int, event: str, handle: Any, data: Any) -> None:
+        if not self.active:
+            return
         client = self.clients.get(conn)
         if event == "notify":
             if client is not None:
@@ -377,5 +450,5 @@ class BluetoothProxy:
         elif event == "disconnected":
             if client is not None:
                 client.dropped()
-            elif len(self.orphans) < MAX_ORPHANS:
+            elif self.connecting and len(self.orphans) < MAX_ORPHANS:
                 self.orphans.add(conn)

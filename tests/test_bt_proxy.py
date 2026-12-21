@@ -122,7 +122,7 @@ def test_source_is_a_stable_locally_administered_address():
 
 async def test_scanner_appears_only_for_a_clock_that_can_scan(hass, clock):
     connection = await clock.connect(capabilities=("lamp",))
-    assert connection["bluetooth"] is True
+    assert connection["bluetooth"] is False
     assert clock.proxy.scanner is None
     await heard(clock)
     assert bluetooth.async_ble_device_from_address(hass, DEVICE, connectable=True) is None
@@ -218,3 +218,87 @@ async def test_slots_and_the_option_switch(hass, clock):
     assert clock.proxy.scanner is None and not clock.proxy.can_connect()
     events = [(await clock.ws.receive_json())["event"] for _ in range(2)]
     assert [event["type"] for event in events] == ["appearance", "connection"] and events[1]["bluetooth"] is False, "the clock is told to stop scanning"
+
+
+async def test_no_bluetooth_until_the_host_supports_it(hass, hass_ws_client, no_dbus, mock_bluetooth):
+    entry, token = await paired(hass)
+    ws = Clock(await hass_ws_client(hass, access_token=token))
+    coordinator = hass.data[DOMAIN]["entries"][entry.entry_id]
+    assert coordinator.bluetooth is None
+    assert (await ws.connect())["bluetooth"] is False
+    assert await async_setup_component(hass, "bluetooth", {})
+    await hass.async_block_till_done()
+    assert coordinator.bluetooth.active
+    assert (await ws.ws.receive_json())["event"]["bluetooth"] is True
+
+
+async def test_capability_is_rechecked_after_reconnect(hass, clock):
+    assert (await clock.connect())["bluetooth"] is True
+    assert clock.proxy.active
+    # Replacing a subscription on the same socket also drops the old registry listener.
+    old = clock.proxy.coordinator.sub_id
+    clock.events.clear()
+    response = await clock.send({"type": "helios/connect", "protocol": 2, "installation_id": INSTALLATION, "app_version": "0.21.0", "version_code": 47, "capabilities": []})
+    assert response["success"]
+    assert old not in clock.proxy.coordinator.connection.subscriptions
+    assert clock.proxy.scanner is None and not clock.proxy.active
+    clock.proxy.on_advertisements([[DEVICE, -60, b64(ADVERTISEMENT), 10]])
+    assert bluetooth.async_ble_device_from_address(hass, DEVICE, connectable=True) is None
+
+
+async def test_disabling_proxy_interrupts_pending_connect_and_cannot_revive_it(hass, clock):
+    await clock.connect()
+    client = bt_proxy.HeliosClient(DEVICE, proxy=clock.proxy, timeout=1)
+    task = hass.async_create_task(client.connect())
+    command = await clock.command()
+    assert command["command"] == "bt.connect"
+    hass.config_entries.async_update_entry(clock.entry, options={"bluetooth_proxy": False})
+    with pytest.raises(BleakError, match="bluetooth_unavailable"):
+        await asyncio.wait_for(task, 2)
+    assert not clock.proxy.can_connect() and not clock.proxy.clients
+    await clock.send({"type": "helios/result", "request_id": command["request_id"], "status": "ok", "data": {"conn": 8, "services": SERVICES}})
+    assert not client.is_connected and not clock.proxy.clients
+    hass.config_entries.async_update_entry(clock.entry, options={"bluetooth_proxy": True})
+    await hass.async_block_till_done()
+    assert clock.proxy.active and clock.proxy.can_connect()
+
+
+async def test_bad_gatt_tree_abandons_only_its_own_attempt(hass, clock):
+    await clock.connect()
+    client = bt_proxy.HeliosClient(DEVICE, proxy=clock.proxy, timeout=10)
+    task = hass.async_create_task(client.connect())
+    args = await clock.answer("bt.connect", data={"conn": 4, "services": [{"uuid": "broken", "handle": 1}]})
+    assert await clock.answer("bt.disconnect") == {"address": DEVICE, "attempt": args["attempt"]}
+    with pytest.raises(BleakError, match="unusable answer"):
+        await task
+    assert not clock.proxy.clients and not clock.proxy.connecting
+
+
+async def test_registration_failure_does_not_break_the_device_channel(clock, monkeypatch):
+    unregistered = []
+    monkeypatch.setattr(bt_proxy, "async_register_scanner", lambda *args, **kwargs: lambda: unregistered.append(True))
+
+    def fail(_scanner):
+        raise RuntimeError("simulated adapter setup failure")
+
+    monkeypatch.setattr(bt_proxy.HeliosScanner, "async_setup", fail)
+    assert (await clock.connect())["bluetooth"] is False
+    assert unregistered == [True] and clock.proxy.scanner is None
+    assert (await clock.send({"type": "helios/state", "state": {"voice_state": "idle"}}))["success"]
+
+
+def test_invalid_packet_sizes_handles_and_types():
+    for payload in [b"a" * 63, b"a" * 64]:
+        with pytest.raises(ValueError):
+            bt_proxy._decode(b64(payload), 62)
+    assert bt_proxy._decode(b64(b"a" * 62), 62) == b"a" * 62
+    for value in (None, {}, [None], [SERVICES[0], SERVICES[0]], [{**SERVICES[0], "handle": True}]):
+        with pytest.raises(ValueError):
+            bt_proxy.build_services(value, lambda: 20)
+
+
+async def test_malformed_advertisements_never_register_a_device(hass, clock):
+    await clock.connect()
+    for data in ([DEVICE, True, b64(ADVERTISEMENT), 0], [DEVICE, -56, b64(ADVERTISEMENT), "nan"], [DEVICE, -56, b64(ADVERTISEMENT), -1], [DEVICE, -56, b64(ADVERTISEMENT), 999999], [DEVICE + "\n", -56, b64(ADVERTISEMENT), 0]):
+        clock.proxy.on_advertisements([data])
+    assert bluetooth.async_ble_device_from_address(hass, DEVICE, connectable=True) is None

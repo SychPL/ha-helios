@@ -39,6 +39,7 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         self.capabilities: frozenset[str] = frozenset()
         self.bluetooth = None  # BluetoothProxy, set by async_setup_entry (SPEC 0.23)
         self._pending: dict[str, asyncio.Future] = {}
+        self._bluetooth_requests: set[str] = set()
 
     @callback
     def attach(self, connection, sub_id: int, capabilities=()) -> None:
@@ -51,12 +52,14 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         if self.bluetooth is not None:
             self.bluetooth.channel_lost()  # the previous subscription's connections are closed by the clock
             self.bluetooth.sync()
-        if old_connection is not None and old_connection is not connection:
+        if old_connection is not None and (old_connection is not connection or old_sub != sub_id):
             try:
                 old_connection.send_event(old_sub, {"type": "replaced"})
-                old_connection.subscriptions.pop(old_sub, None)
             except Exception:  # noqa: BLE001 - the old socket may already be gone
                 pass
+            # The old subscription owns a device-registry listener. Detach sees the new owner and leaves it alone.
+            if cleanup := old_connection.subscriptions.pop(old_sub, None):
+                cleanup()
         self.async_update_listeners()
 
     def is_owner(self, connection, sub_id: int | None = None) -> bool:
@@ -89,7 +92,9 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         if self.connection is None:
             return
         try:
-            self.connection.send_event(self.sub_id, payload)
+            # Never ask a clock to scan if HA cannot receive the advertisements.
+            ready = self.bluetooth is not None and self.bluetooth.active
+            self.connection.send_event(self.sub_id, {**payload, "bluetooth": ready})
         except Exception:  # noqa: BLE001 - the socket may be closing; the next connected resends it
             pass
 
@@ -100,10 +105,11 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         connection, sub_id = self.connection, self.sub_id
         try:
             connection.send_event(sub_id, {"type": "removed"})
-            connection.subscriptions.pop(sub_id, None)
         except Exception:  # noqa: BLE001
             pass
         self.detach(connection, sub_id, "removed")
+        if cleanup := connection.subscriptions.pop(sub_id, None):
+            cleanup()
 
     @callback
     def set_state(self, state: dict) -> None:
@@ -130,6 +136,8 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         request_id = uuid4().hex
         future: asyncio.Future = self.hass.loop.create_future()
         self._pending[request_id] = future
+        if command.startswith("bt."):
+            self._bluetooth_requests.add(request_id)
         try:
             self.connection.send_event(self.sub_id, {"type": "command", "request_id": request_id, "command": command, "args": args})
             result = await asyncio.wait_for(future, timeout)
@@ -137,9 +145,17 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
             raise HomeAssistantError(f"Helios did not confirm the command within {timeout:g} s") from err
         finally:
             self._pending.pop(request_id, None)
+            self._bluetooth_requests.discard(request_id)
         if result["status"] != "ok":
             raise HeliosCommandError(f"Helios refused the command: {result['status']} {result.get('code') or ''}".strip(), result.get("code"))
         return result.get("data")
+
+    @callback
+    def fail_bluetooth_commands(self) -> None:
+        """Switching off the adapter must not leave requests waiting or interfere with lamp/audio commands."""
+        for request_id in self._bluetooth_requests:
+            self.resolve(request_id, "error", "bluetooth_unavailable")
+        self._bluetooth_requests.clear()
 
     def _fail_pending(self, reason: str) -> None:
         for future in self._pending.values():

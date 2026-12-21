@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+import logging
 import shutil
 
 import voluptuous as vol
@@ -14,14 +16,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.setup import async_when_setup
 
 from . import appearance as ap
 from . import identity, panel, websocket
-from .bt_proxy import BluetoothProxy
 from .const import DOMAIN, new_domain_data
 from .coordinator import HeliosCommandError, HeliosCoordinator
 from .http import async_register_views
 
+_LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LIGHT, Platform.NUMBER, Platform.MEDIA_PLAYER]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # SPEC 0.22 pkt 1: the same ranges the clock checks, so a bad field fails here and nothing reaches the clock; blank text is stripped to nothing
@@ -39,11 +42,39 @@ BANNER_SCHEMA = vol.Schema(
 )
 
 
+def _attach_bluetooth(coordinator: HeliosCoordinator, proxy_cls) -> None:
+    if coordinator.bluetooth is not None:
+        return
+    proxy = coordinator.bluetooth = proxy_cls(coordinator.hass, coordinator)
+    coordinator.entry.async_on_unload(proxy.unload)
+    if coordinator.connection is not None:
+        proxy.sync()
+        entry = coordinator.entry
+        coordinator.send_connection(identity.connection_payload(coordinator.hass, dict(entry.data), dict(entry.options)))
+
+
+async def _bluetooth_ready(hass: HomeAssistant, _domain: str) -> None:
+    """Load optional Bleak/USB code only on hosts that actually run the Bluetooth integration."""
+    try:
+        module = await hass.async_add_import_executor_job(import_module, f"{__package__}.bt_proxy")
+    except ImportError:
+        _LOGGER.exception("Helios Bluetooth proxy unavailable, the rest of the clock remains active")
+        return
+    data = hass.data[DOMAIN]
+    data["bt_class"] = module.BluetoothProxy
+    for coordinator in data["entries"].values():
+        _attach_bluetooth(coordinator, module.BluetoothProxy)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     data = hass.data.setdefault(DOMAIN, new_domain_data())
     if not data.get("ws_registered"):
         websocket.async_register(hass)
         data["ws_registered"] = True
+        if "bluetooth" in hass.config.components:
+            await _bluetooth_ready(hass, "bluetooth")
+        else:
+            async_when_setup(hass, "bluetooth", _bluetooth_ready)
     async_register_views(hass)
 
     async def show_banner(call: ServiceCall) -> None:
@@ -79,8 +110,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if repaired != dict(entry.options):
         hass.config_entries.async_update_entry(entry, options=repaired)
     coordinator = HeliosCoordinator(hass, entry)
-    coordinator.bluetooth = BluetoothProxy(hass, coordinator)
-    entry.async_on_unload(coordinator.bluetooth.unload)
+    if proxy_cls := data.get("bt_class"):
+        _attach_bluetooth(coordinator, proxy_cls)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
@@ -101,8 +132,9 @@ async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     coordinator: HeliosCoordinator | None = hass.data[DOMAIN]["entries"].get(entry.entry_id)
     if coordinator is not None:
         coordinator.send_appearance()
+        if coordinator.bluetooth is not None:
+            coordinator.bluetooth.sync()
         coordinator.send_connection(identity.connection_payload(hass, dict(entry.data), dict(entry.options)))
-        coordinator.bluetooth.sync()  # the proxy switch registers or drops the scanner
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
