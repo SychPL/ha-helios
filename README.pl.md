@@ -24,7 +24,7 @@ oddzielny numer wersji.
 | `binary_sensor` Dock podłączony | listener OEM docka |
 | `binary_sensor` Ładowanie telefonu | listener ładowania Qi; niedostępny bez docka |
 | `binary_sensor` Mikrofon wyłączony przełącznikiem | włączony = przełącznik na obudowie wycisza mikrofon (od 0.25) |
-| `event` Stuknięcie w obudowę | stuknięcie w zegar jako naciśnięcie przycisku (od 0.25) |
+| `event` Stuknięcie w obudowę | stuknięcia w zegar jako naciśnięcia przycisku, jedno lub kilka z rzędu (od 0.25) |
 | `light` Lampka docka | on/off z odczytu OEM, jasność 1-10 jako nastawa |
 | `number` Głośność urządzenia | `STREAM_MUSIC` 0-100 %, odczyt co 3 s |
 | `media_player` Głośnik zegara | głośność, sterowanie i odtwarzanie bezpośrednio z HA od wersji 0.24 |
@@ -63,7 +63,8 @@ zdjęcia. Po ciemku ekran zostaje czarny.
    świetle** i wybierz **Album ze zdjęciami**. Możesz też wpisać identyfikator.
 
 **Zegar pokaże wszystko, co jest w tym albumie i jego podfolderach**, w losowej
-kolejności. Wybierz album, który może stać na widoku w tym pokoju.
+kolejności, do 5000 zdjęć z 500 folderów. Wybierz album, który może stać na
+widoku w tym pokoju.
 
 Przy zapisie integracja pobiera jedno zdjęcie na próbę, więc pustego albo
 nieczytelnego albumu nie przyjmie. Działają pliki JPEG, PNG, WebP i AVIF. Pliki
@@ -73,29 +74,32 @@ widać je w całości na rozmytym tle. Nowe zdjęcia dołączą w ciągu pół g
 
 ## Stuknięcie w obudowę
 
-Stuknięcie w zegar z Heliosem 0.25 trafia do encji zdarzenia **Stuknięcie
-w obudowę**, czyli przycisku zgłaszającego `single_press`:
+Lekkie stuknięcie palcem w zegar z Heliosem 0.25 trafia do encji zdarzenia
+**Stuknięcie w obudowę**. To przycisk, który zgłasza `single_press` albo
+`multi_press` z liczbą stuknięć w `press_count`. Dwa stuknięcia gaszą światło
+w pokoju:
 
 ```yaml
 triggers:
   - trigger: button.pressed   # Home Assistant 2026.12 lub nowszy
     target:
       entity_id: event.zegar_sypialnia_stukniecie_w_obudowe
+    options:
+      press_count: 2          # pomiń dla pojedynczego
 actions:
-  - action: light.toggle
+  - action: light.turn_off
     target:
-      entity_id: light.sypialnia
+      area_id: sypialnia
 ```
 
 W starszym Home Assistant użyj wyzwalacza `event.received` z `event_type:
-single_press` w `options`.
+multi_press` w `options`.
 
-Zegar czuje ruch, a nie kliknięcie. Telefon odłożony na dock albo głośny bas może
-zadziałać jak stuknięcie, więc nie otwieraj nim drzwi ani bramy. Podwójnego
-stuknięcia zegar nie rozpoznaje. Sam też reaguje: stuknięcie wycisza migającą
-lampkę i baner, a po ciemku zapala lub gasi lampkę docka. Tryb dziecięcy wyłącza
-to wszystko. Jeśli encja mimo stukania zostaje w stanie `unknown`, zegar ma model
-akcelerometru, który stuknięć nie zgłasza.
+Zegar liczy stuknięcia, gdy Helios jest na ekranie, a tryb dziecięcy jest
+wyłączony. Czuje ruch, a nie kliknięcie, więc nie otwieraj nim drzwi ani bramy.
+O pojedynczym wiadomo pół sekundy później, gdy nie nadeszło drugie. Pojedyncze
+działa też na samym zegarze: wycisza migającą lampkę i baner, a po ciemku zamienia
+zegar nocny w nocne światło i z powrotem. Dwa i więcej są dla Twoich automatyzacji.
 
 ## Dźwięk z Home Assistant
 

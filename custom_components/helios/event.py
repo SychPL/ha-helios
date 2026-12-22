@@ -1,4 +1,4 @@
-"""A knock on the clock's casing (SPEC 0.24): a button press for automations."""
+"""Knocks on the clock's casing (SPEC 0.24): button presses for automations, one or several in a row."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN, SIGNAL_TAP
 from .entity import HeliosEntity
 
-SINGLE_PRESS = "single_press"  # Home Assistant's standard type since 2026.12, spelled out for the older versions we support
+# Home Assistant's standard types since 2026.12, spelled out for the older versions we support
+SINGLE_PRESS, MULTI_PRESS, PRESS_COUNT = "single_press", "multi_press", "press_count"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -21,7 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 class HeliosTap(HeliosEntity, EventEntity):
     _attr_translation_key = "tap"
     _attr_device_class = EventDeviceClass.BUTTON
-    _attr_event_types = [SINGLE_PRESS]
+    _attr_event_types = [SINGLE_PRESS, MULTI_PRESS]
     _attr_icon = "mdi:gesture-tap"
 
     def __init__(self, coordinator) -> None:
@@ -36,6 +37,9 @@ class HeliosTap(HeliosEntity, EventEntity):
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_TAP.format(self.coordinator.entry.entry_id), self._knocked))
 
     @callback
-    def _knocked(self) -> None:
-        self._trigger_event(SINGLE_PRESS)
+    def _knocked(self, count: int) -> None:
+        if count == 1:
+            self._trigger_event(SINGLE_PRESS)
+        else:
+            self._trigger_event(MULTI_PRESS, {PRESS_COUNT: count})
         self.async_write_ha_state()

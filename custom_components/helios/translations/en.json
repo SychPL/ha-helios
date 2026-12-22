@@ -148,7 +148,8 @@
         "state_attributes": {
           "event_type": {
             "state": {
-              "single_press": "Tap"
+              "single_press": "Tap",
+              "multi_press": "Several taps"
             }
           }
         }

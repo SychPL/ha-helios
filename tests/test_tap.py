@@ -37,15 +37,21 @@ async def test_every_knock_is_a_button_press(hass, hass_ws_client):
     assert (await say(hass, ws, 3, type="helios/event", event="tap"))["success"]
     first = hass.states.get(TAP)
     assert first.attributes["event_type"] == "single_press" and first.attributes["device_class"] == "button"
-    assert (await say(hass, ws, 4, type="helios/event", event="tap"))["success"]
+    assert (await say(hass, ws, 4, type="helios/event", event="tap", count=1))["success"]
     assert hass.states.get(TAP).state > first.state, "a second knock is a new event"
+    assert (await say(hass, ws, 5, type="helios/event", event="tap", count=2))["success"]
+    pair = hass.states.get(TAP).attributes
+    assert pair["event_type"] == "multi_press" and pair["press_count"] == 2
+    assert (await say(hass, ws, 6, type="helios/event", event="tap"))["success"]
+    assert "press_count" not in hass.states.get(TAP).attributes, "the count of the last series does not stick to a single knock"
 
 
 async def test_an_older_clock_has_no_knock_and_unknown_events_are_refused(hass, hass_ws_client):
     ws = await connected(hass, hass_ws_client, capabilities=("lamp", "volume", "music"))
     await say(hass, ws, 2, type="helios/state", state={"voice_state": "idle"})
     assert hass.states.get(TAP).state == "unavailable"
-    assert (await say(hass, ws, 3, type="helios/event", event="unlock"))["error"]["code"] == "invalid_format"
+    for number, wrong in enumerate(({"event": "unlock"}, {"event": "tap", "count": 0}, {"event": "tap", "count": "2"}), 3):
+        assert (await say(hass, ws, number, type="helios/event", **wrong))["error"]["code"] == "invalid_format", wrong
 
 
 async def test_only_the_clock_itself_can_knock(hass, hass_ws_client):

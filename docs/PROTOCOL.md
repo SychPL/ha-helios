@@ -223,13 +223,16 @@ is sent once it differs from the last value sent by a tenth of it, or by 1 below
 ### `helios/event`
 
 Something that happened to the clock, as opposed to a state it is in. The only
-event so far is a knock on the casing, from a clock with the `tap` capability:
+event so far is a series of taps on the casing, from a clock with the `tap`
+capability:
 
 ```json
-{ "id": 4, "type": "helios/event", "event": "tap" }
+{ "id": 4, "type": "helios/event", "event": "tap", "count": 2 }
 ```
 
-It is sent once and never queued: with the channel down the knock is lost. An
+`count` is the number of taps, 1 when it is left out. The clock sends a series
+once, half a second after its last tap, and never queues it: with the channel down
+it is lost. An
 integration older than 0.25 answers `unknown_command`, which the clock ignores.
 
 ### Bluetooth over the active subscription
@@ -294,8 +297,8 @@ random photo.
 | Status | Meaning | The clock asks again |
 | --- | --- | --- |
 | 200 | a JPEG of exactly that size, its id in `X-Helios-Photo` | one photo ahead |
-| 404 | the slideshow is off, no album is chosen, nothing in it can be opened, or the caller is not a paired clock | after 10 minutes |
-| 503 | the photo store does not answer right now | after 30 seconds |
+| 404 with `X-Helios-Photo: none` | the slideshow is off, no album is chosen, nothing in it can be opened, or the caller is not a paired clock | after 10 minutes |
+| 503, or a 404 without that header | the integration is still starting or the photo store does not answer | after 30 seconds |
 
 The id is a hash, so no file or album name leaves Home Assistant. The order is
 shuffled but fixed: every photo of the album comes up once before any repeats.

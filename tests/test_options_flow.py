@@ -86,6 +86,36 @@ async def test_the_slideshow_needs_an_album_and_the_night_clock_in_a_lit_room(ha
     assert entry.options["photo_source"] == album and entry.options["appearance"]["screensaver"]["photos"] is True
 
 
+async def test_an_error_does_not_throw_away_what_was_filled_in(hass, tmp_path):
+    """The dialog shows what the flow suggests; with the stored values there, the second Submit switched the slideshow off again."""
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "media_source", {})
+    entry = await paired(hass, BEDROOM)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    filled = form(background="solid", photos=True, screensaver_mode="dark", photo_seconds=45)
+    result = await hass.config_entries.options.async_configure(flow["flow_id"], filled)
+    assert result["errors"] == {"photos": "photos_need_always"}
+    shown = {key.schema: key.description["suggested_value"] for key in result["data_schema"].schema if key.description}
+    assert shown["photos"] is True and shown["photo_seconds"] == 45 and shown["screensaver_mode"] == "dark"
+
+
+async def test_an_album_out_of_reach_does_not_block_the_other_settings(hass, tmp_path):
+    from PIL import Image
+
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "media_source", {})
+    (tmp_path / "family").mkdir()
+    Image.new("RGB", (64, 48)).save(tmp_path / "family" / "a.jpg")
+    entry = await paired(hass, BEDROOM)
+    wanted = {"background": "solid", "photos": True, "screensaver_mode": "always", "photo_source": "media-source://media_source/local/family"}
+    for step in ("chosen", "gone"):
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(flow["flow_id"], form(**wanted, theme="night_blue" if step == "gone" else "warm_graphite"))
+        assert result["type"] is FlowResultType.CREATE_ENTRY, step
+        (tmp_path / "family" / "a.jpg").unlink(missing_ok=True)
+    assert entry.options["appearance"]["theme"] == "night_blue"
+
+
 async def test_the_form_lists_albums_and_keeps_the_chosen_one(hass, tmp_path):
     hass.config.media_dirs = {"local": str(tmp_path)}
     assert await async_setup_component(hass, "media_source", {})

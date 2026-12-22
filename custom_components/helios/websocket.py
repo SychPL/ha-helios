@@ -197,15 +197,15 @@ def ws_result(hass: HomeAssistant, connection, msg: dict) -> None:
     connection.send_result(msg["id"])
 
 
-@websocket_api.websocket_command({vol.Required("type"): "helios/event", vol.Required("event"): vol.In(["tap"])})
+@websocket_api.websocket_command({vol.Required("type"): "helios/event", vol.Required("event"): vol.In(["tap"]), vol.Optional("count", default=1): vol.All(int, vol.Range(min=1, max=99))})
 @callback
 def ws_event(hass: HomeAssistant, connection, msg: dict) -> None:
-    """SPEC 0.24: something that happened to the clock rather than a state it is in - so far a knock on its casing."""
+    """SPEC 0.24: something that happened to the clock rather than a state it is in - so far knocks on its casing."""
     coordinator = _coordinator_for_connection(hass, connection)
     if coordinator is None:
         connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
         return
-    async_dispatcher_send(hass, SIGNAL_TAP.format(coordinator.entry.entry_id))
+    async_dispatcher_send(hass, SIGNAL_TAP.format(coordinator.entry.entry_id), msg["count"])
     connection.send_result(msg["id"])
 
 

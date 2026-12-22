@@ -143,11 +143,13 @@ class HeliosOptionsFlow(OptionsFlow):
                 errors["sendspin_url"] = "invalid_url"
             if diagnostics and not diagnostics.startswith(("http://", "https://")):
                 errors["diagnostics_url"] = "invalid_url"
+            source = (user_input.get("photo_source") or "").strip()
             if user_input.get("photos"):
                 # each of these would save and then show nothing on the clock, without a word why
                 if user_input.get("screensaver_mode") != "always":
                     errors["photos"] = "photos_need_always"
-                elif not await self._has_photos((user_input.get("photo_source") or "").strip()):
+                # an album already in use is not asked for again: a store that is off must not stand in the way of another theme
+                elif (source, True) != (self.config_entry.options.get("photo_source"), saver["photos"]) and not await self._has_photos(source):
                     errors["photo_source"] = "no_photos"
             if user_input["background"] == "keep" and not self._has_image():
                 errors["background"] = "no_image"
@@ -212,7 +214,8 @@ class HeliosOptionsFlow(OptionsFlow):
                 ),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+        # after an error the form comes back as it was filled in, not as it was stored
+        return self.async_show_form(step_id="init", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors)
 
     async def _has_photos(self, source: str) -> bool:
         """One photo fetched the way the clock will: a folder of files nobody here can open is as good as empty."""

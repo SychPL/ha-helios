@@ -1,6 +1,8 @@
 """The slideshow behind the night clock (SPEC 0.14): one album, one finished photo at a time, only for the clock it belongs to."""
 
+import asyncio
 import io
+from types import SimpleNamespace
 
 from PIL import Image
 import pytest
@@ -89,23 +91,87 @@ async def test_unreadable_photos_are_skipped_and_an_album_of_them_is_none(hass, 
     ids = {(await client.get(URL, params={"after": after})).headers["X-Helios-Photo"] for after in ("", "0", "f")}
     assert len(ids) == 1
     (album / "album" / "beach.jpg").write_bytes(b"neither")
-    assert (await client.get(URL)).status == 404
+    answer = await client.get(URL)
+    assert answer.status == 404 and answer.headers["X-Helios-Photo"] == "none", "the clock can tell this from an address that does not exist"
 
 
-async def test_a_run_of_unreadable_photos_does_not_hold_the_show(hass, hass_client, album, monkeypatch):
-    """The clock names the last photo it showed, so without letting go of the bad ones it would be offered the same run for ever."""
-    monkeypatch.setattr(photos, "TRIES", 2)
-    for n in range(12):
+async def test_a_folder_full_of_iphone_photos_still_shows_the_others(hass, hass_client, album):
+    for n in range(60):
         (album / "album" / f"{n}.heic").write_bytes(b"a photo Home Assistant lists but cannot open")
     _, token = await clock(hass)
     client = await hass_client(token)
     seen, after = set(), "0"
-    for _ in range(12):
+    for _ in range(4):
         answer = await client.get(URL, params={"after": after})
-        if answer.status == 200:
-            after = answer.headers["X-Helios-Photo"]
-            seen.add(after)
-    assert len(seen) == 2, "both good photos were reached"
+        assert answer.status == 200
+        after = answer.headers["X-Helios-Photo"]
+        seen.add(after)
+    assert len(seen) == 2
+
+
+async def test_a_store_that_is_down_for_a_while_loses_no_photo(hass, hass_client, album, monkeypatch):
+    entry, token = await clock(hass)
+    client = await hass_client(token)
+    assert (await client.get(URL)).status == 200
+    fetch = photos._async_fetch
+
+    async def down(*args):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(photos, "_async_fetch", down)
+    assert [(await client.get(URL)).status for _ in range(5)] == [503] * 5
+    monkeypatch.setattr(photos, "_async_fetch", fetch)
+    after = ""
+    seen = set()
+    for _ in range(4):
+        after = (await client.get(URL, params={"after": after})).headers["X-Helios-Photo"]
+        seen.add(after)
+    assert len(seen) == 2
+
+    async def nothing(*args):  # what a Synology that is switched off says of its albums
+        return []
+
+    monkeypatch.setattr(photos, "async_photos", nothing)
+    monkeypatch.setattr(photos, "LIST_SECONDS", -1)
+    for _ in range(3):
+        assert (await client.get(URL)).status == 200
+
+
+async def test_a_slow_album_is_read_once_and_a_slow_photo_is_passed_over(hass, hass_client, album, monkeypatch):
+    """Each request has 20 seconds. What takes longer has to get somewhere all the same."""
+    _, token = await clock(hass)
+    client = await hass_client(token)
+    monkeypatch.setattr(photos, "GIVE_UP_SECONDS", 0.2)
+    read, started = photos.async_photos, []
+
+    async def slowly(*args):
+        started.append(1)
+        await asyncio.sleep(0.5)
+        return await read(*args)
+
+    monkeypatch.setattr(photos, "async_photos", slowly)
+    assert (await client.get(URL)).status == 503
+    await asyncio.sleep(0.6)
+    assert (await client.get(URL)).status == 200 and len(started) == 1
+
+    fetch, stuck = photos._async_fetch, []
+
+    async def one_hangs(hass, media_id):
+        stuck[:] = stuck or [media_id]
+        if media_id == stuck[0]:
+            await asyncio.sleep(5)
+        return await fetch(hass, media_id)
+
+    monkeypatch.setattr(photos, "_async_fetch", one_hangs)
+    assert (await client.get(URL)).status == 503
+    assert (await client.get(URL)).status == 200, "the next request starts behind the one that hangs"
+
+
+async def test_a_clock_that_asks_before_the_integration_is_up_asks_again_soon(hass, hass_client, album):
+    entry, token = await clock(hass)
+    client = await hass_client(token)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert (await client.get(URL)).status == 503
 
 
 async def test_a_store_not_there_yet_is_worth_asking_again(hass, hass_client, album, monkeypatch, caplog):
@@ -160,6 +226,26 @@ async def test_photos_of_other_stores_come_through_their_own_view(hass, hass_cli
     assert asked[0][0].startswith("http://127.0.0.1:") and "authSig=" in asked[0][0] and asked[0][1] is False
 
 
+async def test_an_address_with_a_query_is_signed_too_and_goes_where_home_assistant_listens(hass, album, monkeypatch):
+    """Unsigned it would be a 401, and after a few of those Home Assistant bans its own address."""
+    asked = []
+
+    async def resolved(hass, media_id, target):
+        return photos.media_source.PlayMedia("/synology_dsm/1/a.jpg?x=1", "image/jpeg")
+
+    async def fetched(hass, url, verify):
+        asked.append(url)
+        return b""
+
+    monkeypatch.setattr(photos.media_source, "async_resolve_media", resolved)
+    monkeypatch.setattr(photos, "_download", fetched)
+    assert await async_setup_component(hass, "http", {})
+    for host, expected in (("0.0.0.0", "http://127.0.0.1:8123/"), ("192.0.2.7", "http://192.0.2.7:8123/"), ("fd00::7", "http://[fd00::7]:8123/")):
+        monkeypatch.setattr(hass.config, "api", SimpleNamespace(host=host, port=8123, use_ssl=False))
+        await photos._async_fetch(hass, "media-source://synology_dsm/x")
+        assert asked[-1].startswith(expected + "synology_dsm/1/a.jpg?") and "authSig=" in asked[-1] and "x=1" in asked[-1]
+
+
 async def test_folders_come_from_the_real_media_folder(hass, album):
     found = await photos.async_folders(hass)
     assert found[ALBUM].endswith(" / album") and any(label.endswith(" / album / 2025") for label in found.values())
@@ -199,6 +285,35 @@ async def test_folders_reach_an_immich_album_and_skip_what_holds_no_photos(hass,
     assert "media-source://immich/1|albums|abc" not in asked, "an album is offered without being read"
 
 
+async def test_a_store_that_hangs_does_not_hide_the_albums_of_the_others(hass, monkeypatch):
+    def node(domain, identifier, title, expand=True):
+        return photos.media_source.BrowseMediaSource(domain=domain, identifier=identifier, media_class="directory", media_content_type="", title=title, can_play=False, can_expand=expand)
+
+    async def browse(hass, media_id):
+        if media_id is None:
+            root = photos.media_source.models.RootBrowseMediaSource(media_class="app", media_content_type="apps", title="Media", can_play=False, can_expand=True)
+            root.children = [node("slow", None, "Slow"), node("nas", None, "NAS")]
+            return root
+        if media_id == "media-source://slow":
+            await asyncio.sleep(60)
+        item = node("nas", None, "NAS")
+        item.children = [node("nas", str(n), f"Album {n}") for n in range(80)] if media_id == "media-source://nas" else []
+        return item
+
+    monkeypatch.setattr(photos.media_source, "async_browse_media", browse)
+    monkeypatch.setattr(photos, "FOLDER_SECONDS", 0.3)
+    found = await photos.async_folders(hass)
+    assert "media-source://slow" in found
+    assert {f"media-source://nas/{n}" for n in range(80)} <= set(found), "albums are offered without being opened one by one"
+
+
+def test_a_store_may_call_its_photos_just_image():
+    """Google Photos does."""
+    photo = SimpleNamespace(can_expand=False, media_content_type="image")
+    assert photos._is_photo(photo) and not photos._is_photo(SimpleNamespace(can_expand=True, media_content_type="image"))
+    assert not photos._is_photo(SimpleNamespace(can_expand=False, media_content_type=None))
+
+
 async def test_an_album_is_its_photos_and_those_of_its_subfolders(hass, album):
     assert len(await photos.async_photos(hass, ALBUM)) == 2
     assert await photos.async_photos(hass, "media-source://media_source/local/empty") == []
@@ -213,6 +328,13 @@ def jpeg(size, paint=None, **save):
     out = io.BytesIO()
     image.save(out, "JPEG", quality=95, **save)
     return out.getvalue()
+
+
+def test_a_giant_picture_is_refused_before_it_takes_the_memory(tmp_path):
+    Image.new("1", (6000, 5000)).save(tmp_path / "giant.png")  # a few kilobytes on the disk, 30 million pixels in memory
+    with pytest.raises(photos.NotAPhoto):
+        photos.cut(tmp_path / "giant.png", 800, 480)
+    assert opened(photos.cut(jpeg((6000, 5000)), 800, 480)).size == (800, 480), "a large JPEG is read at a fraction of its size"
 
 
 def test_a_landscape_photo_fills_the_screen():

@@ -98,8 +98,8 @@ class HeliosAppearanceView(HomeAssistantView):
 
 class HeliosPhotoView(HomeAssistantView):
     """SPEC 0.14: the next photo of the album chosen for the asking clock, cut to its screen. The clock is known by its own user, so no
-    clock can reach another one's album. 404 = the slideshow is off, no album is chosen, or nothing in it can be read; 503 = the store does
-    not answer just now, so asking again soon makes sense."""
+    clock can reach another one's album. 404 with X-Helios-Photo: none = the slideshow is off, no album is chosen, or nothing in it opens;
+    503 = this integration or the store does not answer just now, so asking again soon makes sense."""
 
     url = "/api/helios/screensaver/next"
     name = "api:helios:photo"
@@ -109,10 +109,13 @@ class HeliosPhotoView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         user_id = request["hass_user"].id
         entry = next((entry for entry in hass.config_entries.async_entries(DOMAIN) if entry.data.get("user_id") == user_id), None)
-        coordinator = hass.data[DOMAIN]["entries"].get(entry.entry_id) if entry is not None else None
+        none = {"status": 404, "headers": {"X-Helios-Photo": "none"}}
         source = entry.options.get("photo_source") if entry is not None else None
-        if coordinator is None or not source or not snapshot(entry.entry_id, dict(entry.options)).get("screensaver", {}).get("photos"):
-            return web.Response(status=404)
+        if not source or not snapshot(entry.entry_id, dict(entry.options)).get("screensaver", {}).get("photos"):
+            return web.Response(**none)
+        coordinator = hass.data[DOMAIN]["entries"].get(entry.entry_id)
+        if coordinator is None:
+            return web.Response(status=503)
         width, height = (request.query.get(key, "") for key in ("w", "h"))
         if not (width.isdecimal() and height.isdecimal() and 240 <= int(width) <= 1920 and 240 <= int(height) <= 1920):
             width, height = 800, 480
@@ -122,7 +125,7 @@ class HeliosPhotoView(HomeAssistantView):
         except Exception:  # noqa: BLE001 - the store belongs to another integration; the slideshow has logged why
             return web.Response(status=503)
         if found is None:
-            return web.Response(status=404)
+            return web.Response(**none)
         return web.Response(body=found[1], content_type="image/jpeg", headers={"X-Helios-Photo": found[0], "Cache-Control": "no-store"})
 
 
