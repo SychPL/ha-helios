@@ -26,7 +26,7 @@ from homeassistant.helpers.selector import (
 )
 
 from . import appearance as ap
-from . import websocket
+from . import photos, websocket
 from .const import DOMAIN, PAIRING_TTL_SECONDS, PairingRegistry, new_domain_data, valid_endpoint
 from .http import async_register_views
 
@@ -116,6 +116,7 @@ class HeliosOptionsFlow(OptionsFlow):
 
     def __init__(self) -> None:
         self._draft: dict | None = None
+        self._folders: dict[str, str] | None = None  # looked up once per form: some stores answer slowly
 
     def _dir(self) -> Path:
         return Path(self.hass.config.path("helios", self.config_entry.entry_id))
@@ -142,11 +143,21 @@ class HeliosOptionsFlow(OptionsFlow):
                 errors["sendspin_url"] = "invalid_url"
             if diagnostics and not diagnostics.startswith(("http://", "https://")):
                 errors["diagnostics_url"] = "invalid_url"
+            if user_input.get("photos"):
+                # each of these would save and then show nothing on the clock, without a word why
+                if user_input.get("screensaver_mode") != "always":
+                    errors["photos"] = "photos_need_always"
+                elif not await self._has_photos((user_input.get("photo_source") or "").strip()):
+                    errors["photo_source"] = "no_photos"
             if user_input["background"] == "keep" and not self._has_image():
                 errors["background"] = "no_image"
             elif not errors:
                 # the upload step saves the whole draft, so it may only start once every other field is valid
                 return await (self.async_step_upload() if user_input["background"] == "upload" else self._save(None))
+        if self._folders is None:
+            self._folders = await photos.async_folders(self.hass)
+        album = (user_input or self.config_entry.options).get("photo_source") or ""
+        folders = {**self._folders, **({album: album} if album and album not in self._folders else {})}
         has_image = self._has_image()
         choices = ["solid"] + (["keep"] if has_image else []) + ["upload"]
         default_background = "keep" if background["type"] == "image" and has_image else "solid"
@@ -190,6 +201,9 @@ class HeliosOptionsFlow(OptionsFlow):
                 # Off means a tile that stays lit for days (an open garage, say) stops holding the panel up.
                 vol.Required("notifications_block", default=saver.get("notifications_block", True)): bool,
                 vol.Required("photos", default=saver["photos"]): bool,  # the slideshow only ever runs in a lit room
+                vol.Optional("photo_source", description={"suggested_value": album}): SelectSelector(  # SPEC 0.14 pkt 3: any media source; an id can be typed in as well
+                    SelectSelectorConfig(options=[{"value": value, "label": label} for value, label in folders.items()], mode=SelectSelectorMode.DROPDOWN, custom_value=True)
+                ),
                 vol.Required("photo_seconds", default=saver["photo_seconds"]): NumberSelector(
                     NumberSelectorConfig(min=ap.PHOTO_SECONDS_MIN, max=ap.PHOTO_SECONDS_MAX, step=5, mode=NumberSelectorMode.BOX, unit_of_measurement="s")
                 ),
@@ -199,6 +213,13 @@ class HeliosOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+
+    async def _has_photos(self, source: str) -> bool:
+        """One photo fetched the way the clock will: a folder of files nobody here can open is as good as empty."""
+        try:
+            return bool(source and await photos.Slideshow(self.hass).async_next(source, "", 800, 480))
+        except Exception:  # noqa: BLE001 - an id typed by hand or a store that fails: either way nothing to show
+            return False
 
     async def async_step_upload(self, user_input=None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -233,6 +254,7 @@ class HeliosOptionsFlow(OptionsFlow):
             options["music_url"] = (draft.get("music_url") or "").strip()
             options["sendspin_url"] = (draft.get("sendspin_url") or "").strip()
             options["diagnostics_url"] = (draft.get("diagnostics_url") or "").strip()
+            options["photo_source"] = (draft.get("photo_source") or "").strip()
             options["bluetooth_proxy"] = bool(draft.get("bluetooth_proxy", options.get("bluetooth_proxy", True)))
             solid = draft.get("background", "solid") == "solid"
             if solid:

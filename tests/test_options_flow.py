@@ -1,6 +1,7 @@
 """The Configure form checks every field before the photo upload step, not only on the solid/keep path."""
 
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.helios import appearance as ap
@@ -27,7 +28,7 @@ def form(**overrides):
         "theme": "warm_graphite", "background": "upload", "dim": 50, "focus_x": 50, "focus_y": 50,
         "music_token": "", "music_url": "", "sendspin_url": "", "diagnostics_url": "",
         "screensaver_mode": saver["mode"], "idle_seconds": saver["idle_seconds"], "dark_enter": saver["dark_enter"], "dark_exit": saver["dark_exit"],
-        "notifications_block": True, "photos": saver["photos"], "photo_seconds": saver["photo_seconds"], "photo_dim": saver["photo_dim"],
+        "notifications_block": True, "photos": saver["photos"], "photo_seconds": saver["photo_seconds"], "photo_dim": saver["photo_dim"], "photo_source": "",
     }
     values.update(overrides)
     return values
@@ -54,3 +55,45 @@ async def test_a_valid_form_still_goes_on_to_the_upload_step(hass):
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(flow["flow_id"], form())
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "upload"
+
+
+async def test_the_slideshow_needs_an_album_and_the_night_clock_in_a_lit_room(hass, tmp_path):
+    """Each of these used to save fine and then show nothing at all on the clock."""
+    from PIL import Image
+
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "media_source", {})
+    for name in ("empty", "family", "iphone"):
+        (tmp_path / name).mkdir()
+    Image.new("RGB", (64, 48)).save(tmp_path / "family" / "a.jpg")
+    (tmp_path / "iphone" / "a.heic").write_bytes(b"a photo Home Assistant lists but cannot open")
+    album, empty, heic = (f"media-source://media_source/local/{name}" for name in ("family", "empty", "iphone"))
+    entry = await paired(hass, BEDROOM)
+
+    async def answer(**overrides):
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(flow["flow_id"], form(background="solid", photos=True, **overrides))
+        if result["type"] is FlowResultType.FORM:
+            hass.config_entries.options.async_abort(flow["flow_id"])
+        return result
+
+    assert (await answer(screensaver_mode="dark", photo_source=album))["errors"] == {"photos": "photos_need_always"}
+    assert (await answer(screensaver_mode="always", photo_source=""))["errors"] == {"photo_source": "no_photos"}
+    assert (await answer(screensaver_mode="always", photo_source=empty))["errors"] == {"photo_source": "no_photos"}
+    assert (await answer(screensaver_mode="always", photo_source=heic))["errors"] == {"photo_source": "no_photos"}
+    assert (await answer(screensaver_mode="always", photo_source="media-source://nobody/x"))["errors"] == {"photo_source": "no_photos"}
+    assert (await answer(screensaver_mode="always", photo_source=album))["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["photo_source"] == album and entry.options["appearance"]["screensaver"]["photos"] is True
+
+
+async def test_the_form_lists_albums_and_keeps_the_chosen_one(hass, tmp_path):
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "media_source", {})
+    (tmp_path / "family").mkdir()
+    entry = await paired(hass, BEDROOM)
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "photo_source": "media-source://immich/1|albums|gone"})
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    field = next(key for key in flow["data_schema"].schema if key == "photo_source")
+    offered = [option["value"] for option in flow["data_schema"].schema[field].config["options"]]
+    assert "media-source://media_source/local/family" in offered
+    assert field.description["suggested_value"] in offered, "a store that is away for now does not lose the choice"

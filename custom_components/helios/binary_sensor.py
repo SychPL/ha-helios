@@ -1,4 +1,4 @@
-"""Dock connected and phone charging."""
+"""Dock connected, phone charging and the microphone switch on the casing."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         [
             HeliosBinarySensor(coordinator, "dock_connected", BinarySensorDeviceClass.CONNECTIVITY),
             HeliosChargingSensor(coordinator),
+            HeliosMicSwitchSensor(coordinator),
         ]
     )
 
@@ -41,3 +42,14 @@ class HeliosChargingSensor(HeliosBinarySensor):
     @property
     def available(self) -> bool:
         return super().available and self.coordinator.value("dock_connected") is True
+
+
+class HeliosMicSwitchSensor(HeliosBinarySensor):
+    """On = the switch on the casing mutes the microphone for every app on the clock; Helios' own microphone setting is not this."""
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator, "mic_muted", None)
+
+    @property
+    def icon(self) -> str:
+        return "mdi:microphone-off" if self.is_on else "mdi:microphone"

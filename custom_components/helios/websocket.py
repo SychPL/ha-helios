@@ -12,10 +12,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_device_registry_updated_event
 
 from . import identity
-from .const import DOMAIN, MUSIC_SECTION_REVISION, PROTOCOL, PROTOCOLS, dashboard_path_for, valid_dashboard_path
+from .const import DOMAIN, MUSIC_SECTION_REVISION, PROTOCOL, PROTOCOLS, SIGNAL_TAP, dashboard_path_for, valid_dashboard_path
 from .coordinator import HeliosCoordinator
 
 
@@ -196,6 +197,18 @@ def ws_result(hass: HomeAssistant, connection, msg: dict) -> None:
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({vol.Required("type"): "helios/event", vol.Required("event"): vol.In(["tap"])})
+@callback
+def ws_event(hass: HomeAssistant, connection, msg: dict) -> None:
+    """SPEC 0.24: something that happened to the clock rather than a state it is in - so far a knock on its casing."""
+    coordinator = _coordinator_for_connection(hass, connection)
+    if coordinator is None:
+        connection.send_error(msg["id"], "unauthorized", "No active helios/connect subscription")
+        return
+    async_dispatcher_send(hass, SIGNAL_TAP.format(coordinator.entry.entry_id))
+    connection.send_result(msg["id"])
+
+
 @websocket_api.websocket_command({vol.Required("type"): "helios/bt/adv", vol.Required("adv"): list})
 @callback
 def ws_bt_adv(hass: HomeAssistant, connection, msg: dict) -> None:
@@ -273,6 +286,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_connect)
     websocket_api.async_register_command(hass, ws_state)
     websocket_api.async_register_command(hass, ws_result)
+    websocket_api.async_register_command(hass, ws_event)
     websocket_api.async_register_command(hass, ws_bt_adv)
     websocket_api.async_register_command(hass, ws_bt_event)
     websocket_api.async_register_command(hass, ws_clocks)

@@ -25,7 +25,7 @@ from .coordinator import HeliosCommandError, HeliosCoordinator
 from .http import async_register_views
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LIGHT, Platform.NUMBER, Platform.MEDIA_PLAYER]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT, Platform.LIGHT, Platform.NUMBER, Platform.MEDIA_PLAYER]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # SPEC 0.22 pkt 1: the same ranges the clock checks, so a bad field fails here and nothing reaches the clock; blank text is stripped to nothing
 BANNER_SCHEMA = vol.Schema(

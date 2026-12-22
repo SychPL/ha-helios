@@ -22,6 +22,7 @@ PANEL_URL_PATH = "helios"  # sidebar entry of the dashboard editor; the dashboar
 PANEL_STATIC_URL = "/helios_static"
 MUSIC_SECTION_REVISION = 2  # bumped whenever a stored MA section has to be re-minted (0.8.0/0.8.1 sections are unusable, SPEC 0.10 pkt 6.2)
 COMMAND_TIMEOUT_SECONDS = 10
+SIGNAL_TAP = "helios_tap_{}"  # dispatcher signal per config entry: somebody knocked on this clock
 
 _INSTALLATION_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _CODE_RE = re.compile(r"^[0-9]{6}$")
