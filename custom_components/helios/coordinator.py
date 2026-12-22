@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from . import appearance as ap
 from .const import COMMAND_TIMEOUT_SECONDS, DOMAIN
+from .photos import Slideshow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ class HeliosCoordinator(DataUpdateCoordinator[dict]):
         self.available = False
         self.capabilities: frozenset[str] = frozenset()
         self.bluetooth = None  # BluetoothProxy, set by async_setup_entry (SPEC 0.23)
+        self.slideshow = Slideshow(hass)  # SPEC 0.14
         self._pending: dict[str, asyncio.Future] = {}
         self._bluetooth_requests: set[str] = set()
 

@@ -35,8 +35,13 @@
           "bluetooth_proxy": "Proxy Bluetooth: zegar jako adapter Bluetooth dla Home Assistant",
           "notifications_block": "Widoczny kafelek ostrzegawczy trzyma panel włączony",
           "photos": "Pokaz zdjęć przy świetle",
+          "photo_source": "Album ze zdjęciami (folder w Mediach, album Immich...)",
           "photo_seconds": "Sekund na zdjęcie",
           "photo_dim": "Przyciemnienie zdjęć w pokazie"
+        },
+        "data_description": {
+          "photos": "Tylko gdy zegar nocny pojawia się po każdej chwili ciszy. W ciemnym pokoju ekran zostaje czarny.",
+          "photo_source": "Zegar pokaże wszystko, co jest w tym albumie, w losowej kolejności, razem z podfolderami. Własne zdjęcia wgraj do folderu w Media > Moje media."
         }
       },
       "upload": {
@@ -55,7 +60,9 @@
       "image_too_large": "Obraz ma za dużo pikseli (maks. 24 mln, 8192 na bok).",
       "corrupt_image": "Nie udało się odczytać obrazu.",
       "invalid_url": "Adres Music Assistant musi zaczynać się od http:// lub https://, adres Sendspin od ws:// lub wss://, adres diagnostyki od http:// lub https://.",
-      "dark_exit_too_low": "Poziom światła budzący panel musi być wyższy od tego, przy którym zegar się wygasza - odstęp między nimi zapobiega migotaniu."
+      "dark_exit_too_low": "Poziom światła budzący panel musi być wyższy od tego, przy którym zegar się wygasza - odstęp między nimi zapobiega migotaniu.",
+      "photos_need_always": "Pokaz działa tylko przy świetle, więc zegar nocny musi pojawiać się po każdej chwili ciszy. Zmień to ustawienie albo wyłącz pokaz.",
+      "no_photos": "W tym albumie nie ma zdjęć albo nie da się go odczytać. Wybierz inny."
     }
   },
   "selector": {
@@ -115,6 +122,9 @@
       },
       "charging": {
         "name": "Ładowanie telefonu"
+      },
+      "mic_muted": {
+        "name": "Mikrofon wyłączony przełącznikiem"
       }
     },
     "light": {
@@ -130,6 +140,19 @@
     "media_player": {
       "clock_speaker": {
         "name": "Głośnik zegara"
+      }
+    },
+    "event": {
+      "tap": {
+        "name": "Stuknięcie w obudowę",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Stuknięcie",
+              "multi_press": "Kilka stuknięć"
+            }
+          }
+        }
       }
     }
   },

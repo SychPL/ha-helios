@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.http import KEY_HASS
 
 from . import identity
-from .appearance import IMAGE_ID_RE
+from .appearance import IMAGE_ID_RE, snapshot
 from .const import (
     DASHBOARD_PATH,
     DOMAIN,
@@ -32,6 +33,7 @@ from .const import (
 from .websocket import _entry_for
 
 _LOGGER = logging.getLogger(__name__)
+PHOTO_ID_RE = re.compile(r"[a-f0-9]{1,64}")
 RETIRE_TIMEOUT_SECONDS = 10
 ROLLBACK_TIMEOUT_SECONDS = 10  # worst case: PAIRING_TIMEOUT (30) + restore reload (10) + rollback (10) = 50 s < the clock's 60 s read timeout
 CANCELLED_USERS_TTL_SECONDS = 3600
@@ -43,6 +45,7 @@ def async_register_views(hass: HomeAssistant) -> None:
     if data.get("views_registered"):
         return
     hass.http.register_view(HeliosAppearanceView())
+    hass.http.register_view(HeliosPhotoView())
     hass.http.register_view(HeliosPairView())
     hass.http.register_view(HeliosPanelFileView())
     data["views_registered"] = True
@@ -91,6 +94,39 @@ class HeliosAppearanceView(HomeAssistantView):
         if not path.is_file():
             return web.Response(status=404)
         return web.FileResponse(path, headers={"Content-Type": "image/jpeg", "Cache-Control": "private, max-age=31536000"})
+
+
+class HeliosPhotoView(HomeAssistantView):
+    """SPEC 0.14: the next photo of the album chosen for the asking clock, cut to its screen. The clock is known by its own user, so no
+    clock can reach another one's album. 404 with X-Helios-Photo: none = the slideshow is off, no album is chosen, or nothing in it opens;
+    503 = this integration or the store does not answer just now, so asking again soon makes sense."""
+
+    url = "/api/helios/screensaver/next"
+    name = "api:helios:photo"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.StreamResponse:
+        hass = request.app[KEY_HASS]
+        user_id = request["hass_user"].id
+        entry = next((entry for entry in hass.config_entries.async_entries(DOMAIN) if entry.data.get("user_id") == user_id), None)
+        none = {"status": 404, "headers": {"X-Helios-Photo": "none"}}
+        source = entry.options.get("photo_source") if entry is not None else None
+        if not source or not snapshot(entry.entry_id, dict(entry.options)).get("screensaver", {}).get("photos"):
+            return web.Response(**none)
+        coordinator = hass.data[DOMAIN]["entries"].get(entry.entry_id)
+        if coordinator is None:
+            return web.Response(status=503)
+        width, height = (request.query.get(key, "") for key in ("w", "h"))
+        if not (width.isdecimal() and height.isdecimal() and 240 <= int(width) <= 1920 and 240 <= int(height) <= 1920):
+            width, height = 800, 480
+        after = request.query.get("after", "")
+        try:
+            found = await coordinator.slideshow.async_next(source, after if PHOTO_ID_RE.fullmatch(after) else "", int(width), int(height))
+        except Exception:  # noqa: BLE001 - the store belongs to another integration; the slideshow has logged why
+            return web.Response(status=503)
+        if found is None:
+            return web.Response(**none)
+        return web.Response(body=found[1], content_type="image/jpeg", headers={"X-Helios-Photo": found[0], "Cache-Control": "no-store"})
 
 
 class PairingFailed(Exception):

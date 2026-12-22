@@ -35,8 +35,13 @@
           "bluetooth_proxy": "Bluetooth proxy: the clock as a Bluetooth adapter for Home Assistant",
           "notifications_block": "A visible warning tile keeps the panel awake",
           "photos": "Slideshow in a lit room",
+          "photo_source": "Photo album (a folder in Media, an Immich album...)",
           "photo_seconds": "Seconds per photo",
           "photo_dim": "Photo dimming in the slideshow"
+        },
+        "data_description": {
+          "photos": "Only with the night clock set to appear after every quiet spell. A dark room stays black.",
+          "photo_source": "Whatever is in this album will be shown on the clock, in random order, subfolders included. For a folder of your own, put the photos in Media > My media."
         }
       },
       "upload": {
@@ -55,7 +60,9 @@
       "image_too_large": "The image has too many pixels (max 24 million, 8192 per side).",
       "corrupt_image": "The image could not be read.",
       "invalid_url": "The Music Assistant address must start with http:// or https://, the Sendspin address with ws:// or wss://, and the diagnostics address with http:// or https://.",
-      "dark_exit_too_low": "The light level that wakes the panel must be higher than the one that dims it: the gap between them is what keeps the screen from flickering."
+      "dark_exit_too_low": "The light level that wakes the panel must be higher than the one that dims it: the gap between them is what keeps the screen from flickering.",
+      "photos_need_always": "The slideshow runs only in a lit room, so the night clock has to appear after every quiet spell. Change that setting, or switch the slideshow off.",
+      "no_photos": "There is no photo in this album, or it cannot be read. Choose another one."
     }
   },
   "selector": {
@@ -115,6 +122,9 @@
       },
       "charging": {
         "name": "Phone charging"
+      },
+      "mic_muted": {
+        "name": "Microphone switch off"
       }
     },
     "light": {
@@ -130,6 +140,19 @@
     "media_player": {
       "clock_speaker": {
         "name": "Clock speaker"
+      }
+    },
+    "event": {
+      "tap": {
+        "name": "Casing tap",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Tap",
+              "multi_press": "Several taps"
+            }
+          }
+        }
       }
     }
   },

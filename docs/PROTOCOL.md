@@ -95,9 +95,9 @@ token and then issues one subscription.
   "type": "helios/connect",
   "protocol": 2,
   "installation_id": "0f3c1b2a-...",
-  "app_version": "0.24.0",
-  "version_code": 50,
-  "capabilities": ["lamp", "volume", "music", "bluetooth", "play_media"]
+  "app_version": "0.25.0",
+  "version_code": 52,
+  "capabilities": ["lamp", "volume", "music", "tap", "bluetooth", "play_media"]
 }
 ```
 
@@ -202,17 +202,38 @@ Telemetry, pushed by the clock whenever something changes:
 {
   "id": 2, "type": "helios/state",
   "state": {
-    "app_version": "0.24.0", "version_code": 50, "voice_state": "idle",
+    "app_version": "0.25.0", "version_code": 52, "voice_state": "idle",
     "dock_connected": true, "charging": false, "led_on": true, "led_brightness": 7,
     "pad_version": null, "volume_percent": 35, "music_state": "playing",
     "media_title": "Studio radio", "bluetooth_state": "scanning",
-    "lux": 23, "uptime_seconds": 56
+    "lux": 23, "mic_muted": false, "uptime_seconds": 56
   }
 }
 ```
 
 Entities stay `unavailable` until the first snapshot arrives. A reported
 `app_version` that differs from the stored one updates the device registry.
+
+`null` always means "not known". `mic_muted` (0.25) is the switch on the casing,
+which silences the microphone for every app; it is not Helios' own microphone
+setting. `charging` turns false only after five seconds without a charge. `lux`
+is sent once it differs from the last value sent by a tenth of it, or by 1 below
+20 lx.
+
+### `helios/event`
+
+Something that happened to the clock, as opposed to a state it is in. The only
+event so far is a series of taps on the casing, from a clock with the `tap`
+capability:
+
+```json
+{ "id": 4, "type": "helios/event", "event": "tap", "count": 2 }
+```
+
+`count` is the number of taps, 1 when it is left out. The clock sends a series
+once, half a second after its last tap, and never queues it: with the channel down
+it is lost. An
+integration older than 0.25 answers `unknown_command`, which the clock ignores.
 
 ### Bluetooth over the active subscription
 
@@ -250,8 +271,9 @@ or `error` with a separate `code`. GATT replies can also carry a `data`
 object. The default HA timeout is 10 seconds. HA does not retry timed-out
 commands because the result on the device is unknown.
 
-Both `helios/state` and `helios/result` require an active `helios/connect`
-subscription on the same connection, otherwise they fail with `unauthorized`.
+`helios/state`, `helios/event` and `helios/result` require an active
+`helios/connect` subscription on the same connection, otherwise they fail with
+`unauthorized`.
 
 ### `helios/clocks` and `helios/clock/set_dashboard` (administrators)
 
@@ -263,7 +285,25 @@ clocks with BLE support also report a `bluetooth` object containing `active`,
 slug with a hyphen, at most 64 characters) stores the path with the clock's entry; the next `connection`
 event, sent right away to a connected clock, carries it. Errors: `not_found`, `invalid_format`, `unauthorized`.
 
-## 3. Versioning
+## 3. The slideshow over HTTP
+
+### `GET /api/helios/screensaver/next?w=800&h=480&after=<id>`
+
+The next photo for the asking clock (0.25), authenticated with the clock's own
+token. `w` and `h` are the clock's screen, 240 to 1920 each, otherwise 800x480 is
+used. `after` is the id of the last photo shown; without it the show starts at a
+random photo.
+
+| Status | Meaning | The clock asks again |
+| --- | --- | --- |
+| 200 | a JPEG of exactly that size, its id in `X-Helios-Photo` | one photo ahead |
+| 404 with `X-Helios-Photo: none` | the slideshow is off, no album is chosen, nothing in it can be opened, or the caller is not a paired clock | after 10 minutes |
+| 503, or a 404 without that header | the integration is still starting or the photo store does not answer | after 30 seconds |
+
+The id is a hash, so no file or album name leaves Home Assistant. The order is
+shuffled but fixed: every photo of the album comes up once before any repeats.
+
+## 4. Versioning
 
 `PROTOCOL` in `const.py` is the revision this integration speaks, `PROTOCOLS`
 the set it accepts. A clock that announces something outside that set is
