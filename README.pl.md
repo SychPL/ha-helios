@@ -4,8 +4,8 @@ Integracja dla zegara z aplikacją [Helios](https://github.com/SychPL/helios) (L
 
 ## Zgodność wersji
 
-Zaktualizuj integrację w HACS do 0.24.x i zrestartuj HA. Następnie zainstaluj
-[Heliosa 0.24.x](https://github.com/SychPL/helios/releases/tag/v0.24.0)
+Zaktualizuj integrację w HACS do 0.25.x i zrestartuj HA. Następnie zainstaluj
+[Heliosa 0.25.x](https://github.com/SychPL/helios/releases/tag/v0.25.0)
 na dotychczasowej aplikacji. Zegar zachowa parowanie. Numery poprawek mogą się
 różnić. Edytor pokazuje wersję każdego sparowanego zegara i minimalną wersję
 wymaganą przez karty na pulpicie. Nie zapisze układu, jeżeli zegar korzystający
@@ -23,6 +23,8 @@ oddzielny numer wersji.
 | `sensor` Wersja docka (diagnostyczny) | firmware docka ładującego |
 | `binary_sensor` Dock podłączony | listener OEM docka |
 | `binary_sensor` Ładowanie telefonu | listener ładowania Qi; niedostępny bez docka |
+| `binary_sensor` Mikrofon wyłączony przełącznikiem | włączony = przełącznik na obudowie wycisza mikrofon (od 0.25) |
+| `event` Stuknięcie w obudowę | stuknięcie w zegar jako naciśnięcie przycisku (od 0.25) |
 | `light` Lampka docka | on/off z odczytu OEM, jasność 1-10 jako nastawa |
 | `number` Głośność urządzenia | `STREAM_MUSIC` 0-100 %, odczyt co 3 s |
 | `media_player` Głośnik zegara | głośność, sterowanie i odtwarzanie bezpośrednio z HA od wersji 0.24 |
@@ -48,6 +50,52 @@ Ponowne parowanie tego samego zegara odświeża istniejący wpis (nowy token, st
 - Każdy zegar ma własnego użytkownika systemowego HA (bez uprawnień administratora, tylko z sieci lokalnej) i token ważny 10 lat, tworzone przy parowaniu i usuwane razem z wpisem. Kanał przyjmuje tylko połączenia tego użytkownika.
 - Parowanie idzie przez nieuwierzytelniony `POST /api/helios/pair` w sieci lokalnej: kod 6 cyfr ważny 5 minut, po 5 błędnych próbach z jednego adresu ten adres jest blokowany na 5 minut, odpowiedzi błędów nie zdradzają niczego, kod i token nie trafiają do dziennika.
 - Music Assistant: integracja bierze adres i token z wpisu core `music_assistant`, tworzy dla zegara osobny token MA (widoczny na liście tokenów w MA) i podaje adres Sendspin (`ws://<host MA>:8927/sendspin`, do nadpisania w opcjach). Jeśli dodatek MA nie pozwala utworzyć tokenu, można wpisać własny token MA w opcjach Heliosa. Zmiana trafia do połączonego zegara bez ponownego parowania.
+
+## Pokaz zdjęć
+
+Zegar z Heliosem 0.25 może przy świetle pokazywać za zegarem nocnym Twoje
+zdjęcia. Po ciemku ekran zostaje czarny.
+
+1. Wgraj zdjęcia do folderu w **Media > Moje media** albo użyj albumu dowolnej
+   integracji ze zdjęciami widocznej w **Mediach**, na przykład Immich.
+2. Otwórz Ustawienia → Urządzenia i usługi → Helios → wybrany zegar → **Konfiguruj**.
+3. Ustaw **Zegar nocny** na *Po każdej chwili ciszy*, włącz **Pokaz zdjęć przy
+   świetle** i wybierz **Album ze zdjęciami**. Możesz też wpisać identyfikator.
+
+**Zegar pokaże wszystko, co jest w tym albumie i jego podfolderach**, w losowej
+kolejności. Wybierz album, który może stać na widoku w tym pokoju.
+
+Przy zapisie integracja pobiera jedno zdjęcie na próbę, więc pustego albo
+nieczytelnego albumu nie przyjmie. Działają pliki JPEG, PNG, WebP i AVIF. Pliki
+HEIC w zwykłym folderze są pomijane, bo Home Assistant nie umie ich otworzyć.
+Zdjęcie wypełnia ekran, chyba że kadr zabrałby ponad jedną trzecią obrazu. Wtedy
+widać je w całości na rozmytym tle. Nowe zdjęcia dołączą w ciągu pół godziny.
+
+## Stuknięcie w obudowę
+
+Stuknięcie w zegar z Heliosem 0.25 trafia do encji zdarzenia **Stuknięcie
+w obudowę**, czyli przycisku zgłaszającego `single_press`:
+
+```yaml
+triggers:
+  - trigger: button.pressed   # Home Assistant 2026.12 lub nowszy
+    target:
+      entity_id: event.zegar_sypialnia_stukniecie_w_obudowe
+actions:
+  - action: light.toggle
+    target:
+      entity_id: light.sypialnia
+```
+
+W starszym Home Assistant użyj wyzwalacza `event.received` z `event_type:
+single_press` w `options`.
+
+Zegar czuje ruch, a nie kliknięcie. Telefon odłożony na dock albo głośny bas może
+zadziałać jak stuknięcie, więc nie otwieraj nim drzwi ani bramy. Podwójnego
+stuknięcia zegar nie rozpoznaje. Sam też reaguje: stuknięcie wycisza migającą
+lampkę i baner, a po ciemku zapala lub gasi lampkę docka. Tryb dziecięcy wyłącza
+to wszystko. Jeśli encja mimo stukania zostaje w stanie `unknown`, zegar ma model
+akcelerometru, który stuknięć nie zgłasza.
 
 ## Dźwięk z Home Assistant
 
@@ -86,7 +134,7 @@ i zajęte sloty. Proxy nie obsługuje Bluetooth Classic ani parowania z urządze
 
 `pip install -r requirements_test.txt && python -m pytest tests` (Python 3.14, instaluje Home Assistant 2026.8.3 przez `pytest-homeassistant-custom-component`) uruchamia testy czystych helperów i testy komponentowe parowania, tożsamości i kanału. Workflow GitHub uruchamia hassfest, walidację HACS, te testy i kontrolę importu.
 
-Protokół kanału (`helios/connect`, `helios/state`, `helios/result`) opisuje specyfikacja w repozytorium aplikacji: `docs/SPEC-0.7-home-assistant-integration.md`.
+Protokół kanału (`helios/connect`, `helios/state`, `helios/event`, `helios/result`) opisuje specyfikacja w repozytorium aplikacji: `docs/SPEC-0.7-home-assistant-integration.md`.
 
 ## Edytor dashboardu
 

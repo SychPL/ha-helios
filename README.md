@@ -11,9 +11,9 @@ No pip dependencies, push only (`iot_class: local_push`).
 ## Version compatibility
 
 Starting with 0.21, `ha-helios` and the clock app share the same major and
-minor number for a feature release. Update this integration to 0.24.x in
+minor number for a feature release. Update this integration to 0.25.x in
 HACS and restart HA before installing
-[Helios 0.24.x](https://github.com/SychPL/helios/releases/tag/v0.24.0) over the existing app.
+[Helios 0.25.x](https://github.com/SychPL/helios/releases/tag/v0.25.0) over the existing app.
 Pairing is preserved.
 Patch numbers can differ. The dashboard editor shows each paired clock's app
 version and the minimum version needed by the cards on the dashboard. It
@@ -31,6 +31,8 @@ the actual cards. The device WebSocket protocol is versioned separately.
 | `sensor` Dock version (diagnostic) | firmware of the charging dock |
 | `binary_sensor` Dock connected | the OEM dock listener |
 | `binary_sensor` Phone charging | Qi charging listener; unavailable without a dock |
+| `binary_sensor` Microphone switch off | on = the switch on the casing mutes the microphone (0.25+) |
+| `event` Casing tap | a knock on the clock's body as a button press (0.25+) |
 | `light` Dock lamp | on/off read from the OEM service, brightness 1-10 |
 | `number` Device volume | `STREAM_MUSIC` 0-100 %, polled every 3 s |
 | `media_player` Clock speaker | volume, playback controls and direct audio playback on 0.24+ |
@@ -79,6 +81,9 @@ means before you install it.
 - **Device commands.** Only that user can open the clock's device channel.
   The [protocol](docs/PROTOCOL.md) lists the supported lamp, audio, banner
   and Bluetooth commands. HA never retries a timed-out command.
+- **Photos.** A clock can only ask for the next photo of the album chosen in
+  its own options. It gets a resized copy without metadata, never a file name
+  or the photo store's credentials.
 - **Removal cleans up.** Deleting the config entry deletes the clock's user, its
   Music Assistant token and its stored background image. The clock notices,
   stops reconnecting and asks to be paired again.
@@ -91,8 +96,8 @@ means before you install it.
 
 ## Protocol
 
-The WebSocket channel (`helios/connect`, `helios/state`, `helios/result`), the
-pairing exchange (`GET`/`POST /api/helios/pair`) and the `connection` event are
+The WebSocket channel (`helios/connect`, `helios/state`, `helios/event`,
+`helios/result`), the slideshow request, the pairing exchange (`GET`/`POST /api/helios/pair`) and the `connection` event are
 described in **[docs/PROTOCOL.md](docs/PROTOCOL.md)**.
 
 ## Behaviour
@@ -111,6 +116,52 @@ described in **[docs/PROTOCOL.md](docs/PROTOCOL.md)**.
   A clock paired later takes the token already pasted for another clock, so it
   plays music from the start. A clock left without music while Music Assistant
   runs shows up in Settings -> Repairs.
+
+## Photo slideshow
+
+A clock with Helios 0.25 can show your own photos behind the night clock while
+the room is lit. In the dark the screen stays black.
+
+1. Put the photos in a folder under **Media > My media**, or use an album of
+   any photo integration that appears in **Media**, such as Immich.
+2. Open Settings -> Devices and services -> Helios -> the clock -> **Configure**.
+3. Set **Night clock** to *After every quiet spell*, turn on **Slideshow in a lit
+   room** and choose the **Photo album**. A media source ID can be typed in too.
+
+**Everything in that album and its subfolders will appear on the clock**, in
+random order. Choose an album you are happy to see on a shelf in that room.
+
+Saving fetches one photo as a test, so an empty or unreadable album is refused
+right away. JPEG, PNG, WebP and AVIF files work. HEIC files in a plain folder are
+skipped, because Home Assistant can't open them. A photo fills the screen unless
+that would cut off more than a third of it. Then it is shown whole over a blurred
+copy of itself. New photos join within half an hour.
+
+## Tap on the casing
+
+A knock on the body of a clock with Helios 0.25 arrives as the event entity
+**Casing tap**, a button that reports `single_press`:
+
+```yaml
+triggers:
+  - trigger: button.pressed   # Home Assistant 2026.12 or newer
+    target:
+      entity_id: event.bedroom_clock_casing_tap
+actions:
+  - action: light.toggle
+    target:
+      entity_id: light.bedroom
+```
+
+On an older Home Assistant use the `event.received` trigger with
+`event_type: single_press` under `options`.
+
+The clock feels motion, not a click. A phone dropped on the dock or loud bass may
+count as a knock, so don't let it open a door or a garage. It reports no double
+taps. The clock also reacts on its own: a knock silences a blinking dock lamp or a
+banner, and in the dark it switches the dock lamp. Child mode turns all of this
+off. If the entity stays `unknown` however hard you knock, the clock has the
+accelerometer model that doesn't report taps.
 
 ## Playing audio
 
